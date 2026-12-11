@@ -17,8 +17,7 @@ import {
   HelpCircle,
   ArrowLeft,
   Clock,
-  AlertTriangle,
-  Video,
+  Loader2,
   VideoOff,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
@@ -56,6 +55,8 @@ interface SpeechRecognitionInstance extends EventTarget {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
+  onaudiostart: (() => void) | null;
+  onstart: (() => void) | null;
   onresult: ((event: SpeechRecognitionEvent) => void) | null;
   onerror: ((event: Event & { error?: string }) => void) | null;
   onend: (() => void) | null;
@@ -64,6 +65,7 @@ interface SpeechRecognitionInstance extends EventTarget {
 }
 
 type SpeechRecognitionCtor = new () => SpeechRecognitionInstance;
+type MicState = 'off' | 'initializing' | 'ready';
 
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   const win = window as unknown as {
@@ -97,7 +99,7 @@ export function SpeakerPage() {
   const [copied, setCopied] = useState(false);
   const [qrFullscreen, setQrFullscreen] = useState(false);
 
-  const [listening, setListening] = useState(false);
+  const [micState, setMicState] = useState<MicState>('off');
   const [audioLevel, setAudioLevel] = useState(0);
   const [speechError, setSpeechError] = useState('');
   const [interimText, setInterimText] = useState('');
@@ -105,13 +107,16 @@ export function SpeakerPage() {
   const [localPreviewInterim, setLocalPreviewInterim] = useState('');
   const [manualText, setManualText] = useState('');
 
-  const [cameraOn, setCameraOn] = useState(false);
+  // Independent camera controls: local preview vs public WebRTC broadcast
+  const [cameraPreviewOn, setCameraPreviewOn] = useState(false);
+  const [broadcastCamera, setBroadcastCamera] = useState(false);
   const [cameraError, setCameraError] = useState('');
 
   const roomStatusRef = useRef<RoomStatus>('waiting');
+  const broadcastCameraRef = useRef(false);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const shouldKeepListeningRef = useRef(false);
-  const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const transcriptBoxRef = useRef<HTMLDivElement | null>(null);
   const audioStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const animFrameRef = useRef<number | null>(null);
@@ -120,12 +125,17 @@ export function SpeakerPage() {
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
 
   const speechSupported = getSpeechRecognitionCtor() !== null;
+  const listening = micState !== 'off';
 
   useEffect(() => {
     if (room) {
       roomStatusRef.current = room.status;
     }
   }, [room?.status]);
+
+  useEffect(() => {
+    broadcastCameraRef.current = broadcastCamera;
+  }, [broadcastCamera]);
 
   useEffect(() => {
     async function load() {
@@ -168,6 +178,39 @@ export function SpeakerPage() {
     load();
   }, [normalizedId]);
 
+  // Auto-open speaker's local camera preview silently when entering (if webcam exists)
+  useEffect(() => {
+    if (!room || room.status === 'ended') return;
+    let cancelled = false;
+
+    async function initLocalPreview() {
+      if (videoStreamRef.current || !navigator.mediaDevices?.getUserMedia) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 360 },
+            frameRate: { ideal: 24 },
+          },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        videoStreamRef.current = stream;
+        setCameraPreviewOn(true);
+      } catch {
+        // Silent if user has no webcam or hasn't granted permission yet
+      }
+    }
+
+    initLocalPreview();
+    return () => {
+      cancelled = true;
+    };
+  }, [Boolean(room)]);
+
   useEffect(() => {
     if (!room) return;
     const socket = getSocket();
@@ -194,7 +237,7 @@ export function SpeakerPage() {
 
     const createPeerForWatcher = async (watcherId: string) => {
       const stream = videoStreamRef.current;
-      if (!stream) return;
+      if (!stream || !broadcastCameraRef.current) return;
 
       const existing = peerConnectionsRef.current.get(watcherId);
       if (existing) {
@@ -292,9 +335,18 @@ export function SpeakerPage() {
     };
   }, [normalizedId, Boolean(room)]);
 
+  // Scroll ONLY the internal transcription box (never the page)
   useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [room?.segments.length, interimText, localPreviewLines.length, localPreviewInterim]);
+    const el = transcriptBoxRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [
+    room?.segments.length,
+    interimText,
+    localPreviewLines.length,
+    localPreviewInterim,
+  ]);
 
   function stopAudioMeter() {
     if (animFrameRef.current !== null) {
@@ -311,6 +363,7 @@ export function SpeakerPage() {
   }
 
   async function startAudioMeter() {
+    if (audioStreamRef.current) return;
     try {
       if (!navigator.mediaDevices?.getUserMedia) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -337,26 +390,8 @@ export function SpeakerPage() {
     }
   }
 
-  function stopCamera() {
-    peerConnectionsRef.current.forEach((pc) => pc.close());
-    peerConnectionsRef.current.clear();
-    videoStreamRef.current?.getTracks().forEach((t) => t.stop());
-    videoStreamRef.current = null;
-    if (localVideoRef.current) {
-      localVideoRef.current.srcObject = null;
-    }
-    setCameraOn(false);
-    getSocket().emit('speaker-camera-state', {
-      roomId: normalizedId,
-      active: false,
-    });
-  }
-
-  async function toggleCamera() {
-    if (cameraOn) {
-      stopCamera();
-      return;
-    }
+  async function ensureCameraStream(): Promise<boolean> {
+    if (videoStreamRef.current) return true;
     setCameraError('');
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -371,25 +406,67 @@ export function SpeakerPage() {
         audio: false,
       });
       videoStreamRef.current = stream;
-      setCameraOn(true);
-      getSocket().emit('speaker-camera-state', {
-        roomId: normalizedId,
-        active: true,
-      });
+      setCameraPreviewOn(true);
+      return true;
     } catch (err) {
       setCameraError(
         err instanceof Error
           ? err.message
           : 'No se pudo acceder a la cámara.'
       );
+      return false;
     }
   }
 
+  function stopBroadcastOnly() {
+    peerConnectionsRef.current.forEach((pc) => pc.close());
+    peerConnectionsRef.current.clear();
+    broadcastCameraRef.current = false;
+    setBroadcastCamera(false);
+    getSocket().emit('speaker-camera-state', {
+      roomId: normalizedId,
+      active: false,
+    });
+  }
+
+  function stopCameraCompletely() {
+    stopBroadcastOnly();
+    videoStreamRef.current?.getTracks().forEach((t) => t.stop());
+    videoStreamRef.current = null;
+    if (localVideoRef.current) {
+      localVideoRef.current.srcObject = null;
+    }
+    setCameraPreviewOn(false);
+  }
+
+  async function handleToggleLocalPreview() {
+    if (cameraPreviewOn) {
+      stopCameraCompletely();
+    } else {
+      await ensureCameraStream();
+    }
+  }
+
+  async function handleToggleBroadcast() {
+    if (broadcastCamera) {
+      stopBroadcastOnly();
+      return;
+    }
+    const ok = await ensureCameraStream();
+    if (!ok) return;
+    broadcastCameraRef.current = true;
+    setBroadcastCamera(true);
+    getSocket().emit('speaker-camera-state', {
+      roomId: normalizedId,
+      active: true,
+    });
+  }
+
   useEffect(() => {
-    if (cameraOn && localVideoRef.current && videoStreamRef.current) {
+    if (cameraPreviewOn && localVideoRef.current && videoStreamRef.current) {
       localVideoRef.current.srcObject = videoStreamRef.current;
     }
-  }, [cameraOn]);
+  }, [cameraPreviewOn]);
 
   useEffect(() => {
     return () => {
@@ -422,13 +499,22 @@ export function SpeakerPage() {
     }
 
     setSpeechError('');
+    setMicState('initializing');
     shouldKeepListeningRef.current = true;
     const recognition = new Ctor();
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.lang = getLanguageOption(room.sourceLanguage).speechRecognitionLocale;
 
+    const markReady = () => {
+      setMicState('ready');
+      startAudioMeter();
+    };
+
+    recognition.onaudiostart = markReady;
+
     recognition.onresult = (event: SpeechRecognitionEvent) => {
+      setMicState('ready');
       let currentInterim = '';
       const statusNow = roomStatusRef.current;
 
@@ -446,7 +532,7 @@ export function SpeakerPage() {
               text: '',
             });
           } else if (statusNow === 'waiting' && cleaned) {
-            setLocalPreviewLines((prev) => [...prev.slice(-12), cleaned]);
+            setLocalPreviewLines((prev) => [...prev.slice(-15), cleaned]);
             setLocalPreviewInterim('');
           }
         } else {
@@ -471,7 +557,7 @@ export function SpeakerPage() {
       if (ev.error === 'no-speech') return;
       if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
         shouldKeepListeningRef.current = false;
-        setListening(false);
+        setMicState('off');
         stopAudioMeter();
         setSpeechError(
           'Permiso de micrófono denegado. Habilitalo en el navegador para transcribir.'
@@ -486,12 +572,12 @@ export function SpeakerPage() {
         try {
           recognition.start();
         } catch {
-          setListening(false);
+          setMicState('off');
           shouldKeepListeningRef.current = false;
           stopAudioMeter();
         }
       } else {
-        setListening(false);
+        setMicState('off');
         stopAudioMeter();
       }
     };
@@ -499,9 +585,8 @@ export function SpeakerPage() {
     recognitionRef.current = recognition;
     try {
       recognition.start();
-      setListening(true);
-      startAudioMeter();
     } catch (err) {
+      setMicState('off');
       setSpeechError(
         err instanceof Error ? err.message : 'No se pudo iniciar el micrófono'
       );
@@ -512,7 +597,7 @@ export function SpeakerPage() {
     shouldKeepListeningRef.current = false;
     recognitionRef.current?.stop();
     stopAudioMeter();
-    setListening(false);
+    setMicState('off');
     setInterimText('');
     setLocalPreviewInterim('');
     getSocket().emit('speaker-interim', { roomId: normalizedId, text: '' });
@@ -538,8 +623,8 @@ export function SpeakerPage() {
   function handleEndTalk() {
     roomStatusRef.current = 'ended';
     stopListening();
-    if (cameraOn) {
-      stopCamera();
+    if (cameraPreviewOn || broadcastCamera) {
+      stopCameraCompletely();
     }
     getSocket().emit('end-talk', { roomId: normalizedId });
     setRoom((prev) =>
@@ -619,34 +704,24 @@ export function SpeakerPage() {
     );
   }
 
-  const barMultipliers = [0.45, 0.8, 1, 0.7, 0.5];
+  const barMultipliers = [0.45, 0.85, 1, 0.7, 0.5];
 
   return (
-    <div className="container">
-      <nav style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <Link to="/" style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-          <BrandLogo size="sm" />
-        </Link>
-        <Link to="/" className="btn btn-ghost">
-          <ArrowLeft size={14} /> Inicio
-        </Link>
-      </nav>
+    <div className="speaker-viewport">
+      {/* Compact Single-Row Top Bar */}
+      <header className="speaker-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', minWidth: 0 }}>
+          <Link to="/" title="Volver al inicio">
+            <BrandLogo size="sm" />
+          </Link>
 
-      {/* Top Status & Controls Card */}
-      <div
-        className="card"
-        style={{
-          marginBottom: 18,
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 14,
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <h1 style={{ margin: 0, fontSize: '1.45rem' }}>{room.title}</h1>
+          <div style={{ height: 20, width: 1, background: 'var(--border)' }} />
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <h1 style={{ margin: 0, fontSize: '1.08rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 300 }}>
+              {room.title}
+            </h1>
+
             {room.status === 'waiting' && (
               <span className="badge badge-waiting">
                 <Clock size={12} /> EN ESPERA
@@ -660,26 +735,11 @@ export function SpeakerPage() {
             {room.status === 'ended' && (
               <span className="badge badge-ended">FINALIZADA</span>
             )}
-          </div>
-          <div style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginTop: 5, display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            <span>
-              Orador: <strong>{room.speakerName}</strong>
-            </span>
-            <span>·</span>
-            <span>
-              Idioma: <strong>{getLanguageOption(room.sourceLanguage).name}</strong>
-            </span>
-            <span>·</span>
-            <span>
-              Código: <strong style={{ color: 'var(--text)', letterSpacing: '0.08em' }}>{room.id}</strong>
-            </span>
+
             {room.scheduledStart && (
-              <>
-                <span>·</span>
-                <span style={{ color: '#fcd34d' }}>
-                  Inicio programado: <strong>{room.scheduledStart} hs</strong>
-                </span>
-              </>
+              <span style={{ fontSize: '0.78rem', color: '#fcd34d' }}>
+                · {room.scheduledStart} hs
+              </span>
             )}
           </div>
         </div>
@@ -690,438 +750,431 @@ export function SpeakerPage() {
             style={{
               background: 'var(--bg)',
               border: '1px solid var(--border)',
-              padding: '8px 12px',
-              fontSize: '0.84rem',
+              padding: '6px 10px',
+              fontSize: '0.8rem',
             }}
           >
-            <Users size={15} color="#a5b4fc" />
+            <Users size={14} color="#a5b4fc" />
             {stats.listenerCount} conectado{stats.listenerCount === 1 ? '' : 's'}
           </div>
 
           {room.segments.length > 0 && (
             <button
               className="btn btn-secondary"
+              style={{ padding: '7px 11px', fontSize: '0.82rem' }}
               onClick={handleDownloadTranscript}
               title="Descargar transcripción y preguntas"
             >
-              <Download size={15} /> Exportar
+              <Download size={14} /> Exportar
             </button>
           )}
 
           {room.status === 'waiting' && (
-            <button className="btn btn-success" onClick={handleStartTalk}>
-              <Play size={15} /> Iniciar charla
+            <button
+              className="btn btn-success"
+              style={{ padding: '7px 14px', fontSize: '0.85rem' }}
+              onClick={handleStartTalk}
+            >
+              <Play size={14} /> Iniciar charla
             </button>
           )}
 
           {room.status === 'live' && (
-            <button className="btn btn-danger" onClick={handleEndTalk}>
-              <Square size={15} /> Finalizar charla
+            <button
+              className="btn btn-danger"
+              style={{ padding: '7px 13px', fontSize: '0.84rem' }}
+              onClick={handleEndTalk}
+            >
+              <Square size={14} /> Finalizar charla
             </button>
           )}
 
           {room.status === 'ended' && (
-            <button className="btn btn-secondary" onClick={handleReopenTalk}>
-              <RotateCcw size={15} /> Reabrir sala
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Warning banner when mic is active during waiting mode */}
-      {room.status === 'waiting' && listening && (
-        <div
-          style={{
-            marginBottom: 16,
-            padding: '11px 15px',
-            borderRadius: 12,
-            background: 'rgba(245, 158, 11, 0.13)',
-            border: '1px solid rgba(245, 158, 11, 0.4)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            flexWrap: 'wrap',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: '0.88rem', color: '#fde68a' }}>
-            <AlertTriangle size={17} color="#fbbf24" />
-            <span>
-              <strong>Modo prueba local:</strong> verificá abajo que el micrófono te transcribe bien. El público todavía no ve nada hasta que toques <strong>Iniciar charla</strong>.
-            </span>
-          </div>
-          <button
-            className="btn btn-success"
-            style={{ padding: '7px 14px', fontSize: '0.84rem' }}
-            onClick={handleStartTalk}
-          >
-            <Play size={14} /> Iniciar charla ahora
-          </button>
-        </div>
-      )}
-
-      {/* Centered Top Camera Stage (aligned under webcam for natural eye-line) */}
-      {cameraOn && (
-        <section
-          className="card"
-          style={{
-            marginBottom: 18,
-            padding: 14,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: 10,
-          }}
-        >
-          <div
-            style={{
-              width: '100%',
-              maxWidth: 520,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 10,
-            }}
-          >
-            <span className="badge badge-grounded">
-              Cámara activa (P2P para demo)
-            </span>
-            <button
-              type="button"
-              className="btn btn-danger"
-              style={{ padding: '5px 10px', fontSize: '0.8rem' }}
-              onClick={toggleCamera}
-            >
-              <VideoOff size={14} /> Apagar cámara
-            </button>
-          </div>
-
-          <video
-            ref={localVideoRef}
-            autoPlay
-            muted
-            playsInline
-            style={{
-              width: '100%',
-              maxWidth: 520,
-              aspectRatio: '16 / 9',
-              objectFit: 'cover',
-              borderRadius: 14,
-              background: '#000',
-              border: '1px solid var(--border)',
-              display: 'block',
-            }}
-          />
-        </section>
-      )}
-
-      {/* Balanced Equal-Height Grid */}
-      <div className="speaker-grid">
-        {/* Left: Mic & Transcript Workspace (fills full height) */}
-        <section className="card" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <div>
-              <h2 style={{ margin: '0 0 4px', fontSize: '1.08rem' }}>
-                {room.status === 'waiting'
-                  ? 'Prueba de micrófono y transcripción'
-                  : 'Transcripción en vivo'}
-              </h2>
-              <p style={{ margin: 0, fontSize: '0.83rem', color: 'var(--text-muted)' }}>
-                {room.status === 'waiting'
-                  ? 'Probá que tu voz se reconozca bien antes de abrir la transmisión.'
-                  : 'Cada frase finalizada se envía y traduce automáticamente al idioma de cada oyente.'}
-              </p>
-            </div>
-
-            {room.status !== 'ended' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                {listening && (
-                  <div className="vu-meter" title="Nivel de audio entrando">
-                    {barMultipliers.map((m, idx) => (
-                      <div
-                        key={idx}
-                        className="vu-bar"
-                        style={{
-                          height: `${Math.max(4, Math.round(4 + audioLevel * 16 * m))}px`,
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-                <button
-                  className={`btn ${listening ? 'btn-danger' : 'btn-primary'}`}
-                  onClick={listening ? stopListening : startListening}
-                >
-                  {listening ? (
-                    <>
-                      <MicOff size={17} /> Pausar micrófono
-                    </>
-                  ) : (
-                    <>
-                      <Mic size={17} />{' '}
-                      {room.status === 'waiting' ? 'Probar micrófono' : 'Activar micrófono'}
-                    </>
-                  )}
-                </button>
-
-                <button
-                  className={`btn ${cameraOn ? 'btn-danger' : 'btn-secondary'}`}
-                  onClick={toggleCamera}
-                  title="Transmisión opcional de video (recomendada solo para demos chicas)"
-                >
-                  {cameraOn ? (
-                    <>
-                      <VideoOff size={17} /> Apagar cámara
-                    </>
-                  ) : (
-                    <>
-                      <Video size={17} /> Cámara
-                    </>
-                  )}
-                </button>
-              </div>
-            )}
-          </div>
-
-          {cameraError && (
-            <div style={{ marginTop: 10, fontSize: '0.84rem', color: '#fca5a5' }}>
-              {cameraError}
-            </div>
-          )}
-
-          {!speechSupported && (
-            <div style={{ marginTop: 12, fontSize: '0.84rem', color: '#fcd34d' }}>
-              Este navegador no soporta reconocimiento de voz nativo. Usá Google Chrome o Edge para dictado por voz, o enviá texto manualmente abajo.
-            </div>
-          )}
-
-          {speechError && (
-            <div style={{ marginTop: 12, fontSize: '0.84rem', color: '#fca5a5' }}>
-              {speechError}
-            </div>
-          )}
-
-          {/* Transcript / Preview Box stretched to match right column */}
-          <div
-            className="subtitle-stream"
-            style={{
-              marginTop: 16,
-              flex: 1,
-              minHeight: 260,
-              maxHeight: '48vh',
-              background: 'var(--bg)',
-              borderRadius: 12,
-              border: '1px solid var(--border)',
-              padding: 14,
-            }}
-          >
-            {room.status === 'waiting' ? (
-              <>
-                {localPreviewLines.length === 0 && !localPreviewInterim && (
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 'auto', textAlign: 'center', maxWidth: 380 }}>
-                    Tocá <strong>Probar micrófono</strong> y decí una frase de prueba para comprobar que se transcribe sin demoras. Cuando estés listo, tocá <strong>Iniciar charla</strong>.
-                  </div>
-                )}
-
-                {localPreviewLines.map((line, i) => (
-                  <div key={i} className="subtitle-item" style={{ borderColor: 'rgba(245, 158, 11, 0.35)' }}>
-                    <div style={{ fontSize: '0.7rem', color: '#fcd34d', marginBottom: 3 }}>
-                      VISTA PREVIA LOCAL (NO PUBLICADA)
-                    </div>
-                    <div style={{ fontSize: '0.95rem', lineHeight: 1.5 }}>{line}</div>
-                  </div>
-                ))}
-
-                {localPreviewInterim && (
-                  <div className="subtitle-item interim">
-                    <div style={{ fontSize: '0.7rem', color: '#fcd34d', marginBottom: 3 }}>
-                      ESCUCHANDO EN PRUEBA...
-                    </div>
-                    <div style={{ fontSize: '0.95rem', color: '#fde68a' }}>
-                      {localPreviewInterim}
-                    </div>
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                {room.segments.length === 0 && !interimText && (
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 'auto', textAlign: 'center' }}>
-                    Sala en vivo. Hablá cerca del micrófono o escribí una frase abajo.
-                  </div>
-                )}
-
-                {room.segments.map((seg) => (
-                  <div key={seg.id} className="subtitle-item">
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 4 }}>
-                      {formatOffset(seg.offsetMs)}
-                    </div>
-                    <div style={{ fontSize: '0.96rem', lineHeight: 1.5 }}>{seg.text}</div>
-                  </div>
-                ))}
-
-                {interimText && (
-                  <div className="subtitle-item interim">
-                    <div style={{ fontSize: '0.95rem', color: '#c7d2fe' }}>{interimText}</div>
-                  </div>
-                )}
-              </>
-            )}
-            <div ref={feedEndRef} />
-          </div>
-
-          <form
-            onSubmit={handleManualSubmit}
-            style={{ display: 'flex', gap: 8, marginTop: 14 }}
-          >
-            <input
-              className="input"
-              placeholder={
-                room.status === 'live'
-                  ? 'Enviar frase manual (útil para probar sin micrófono)...'
-                  : 'Iniciá la charla para poder enviar frases manuales al público'
-              }
-              value={manualText}
-              onChange={(e) => setManualText(e.target.value)}
-              disabled={room.status !== 'live'}
-            />
             <button
               className="btn btn-secondary"
-              type="submit"
-              disabled={room.status !== 'live' || !manualText.trim()}
+              style={{ padding: '7px 13px', fontSize: '0.84rem' }}
+              onClick={handleReopenTalk}
             >
-              <Send size={16} />
+              <RotateCcw size={14} /> Reabrir sala
             </button>
-          </form>
-        </section>
+          )}
 
-        {/* Right: QR Code & Audience Info */}
-        <section
-          className="card"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            textAlign: 'center',
-            gap: 14,
-            height: '100%',
-          }}
-        >
-          <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={{ margin: 0, fontSize: '1.08rem' }}>QR para el público</h2>
+          <Link to="/" className="btn btn-ghost">
+            <ArrowLeft size={13} /> Inicio
+          </Link>
+        </div>
+      </header>
+
+      {/* Main Single-Viewport Grid */}
+      <div className="speaker-main-grid">
+        {/* Left/Center: Camera Stage + Fixed-Window Live Transcription */}
+        <div className="speaker-left-col">
+          {/* Top Stage Card: Speaker Camera (centered under webcam) + Audio/Video Controls */}
+          <section className="speaker-stage-card">
+            {cameraPreviewOn ? (
+              <video
+                ref={localVideoRef}
+                autoPlay
+                muted
+                playsInline
+                style={{
+                  height: 'clamp(150px, 25vh, 220px)',
+                  width: 'auto',
+                  maxWidth: '100%',
+                  aspectRatio: '16 / 9',
+                  objectFit: 'cover',
+                  borderRadius: 12,
+                  background: '#000',
+                  border: '1px solid var(--border)',
+                  display: 'block',
+                }}
+              />
+            ) : (
+              room.status !== 'ended' && (
+                <div
+                  style={{
+                    width: '100%',
+                    padding: '10px 14px',
+                    borderRadius: 10,
+                    background: 'var(--bg)',
+                    border: '1px dashed var(--border)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    fontSize: '0.82rem',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <VideoOff size={15} /> Vista previa de cámara apagada
+                </div>
+              )
+            )}
+
+            {/* Unified Mic + Readiness + Camera Switches */}
+            {room.status !== 'ended' && (
+              <div
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    className={`btn ${listening ? 'btn-danger' : 'btn-primary'}`}
+                    style={{ padding: '8px 13px', fontSize: '0.85rem' }}
+                    onClick={listening ? stopListening : startListening}
+                  >
+                    {listening ? (
+                      <>
+                        <MicOff size={15} /> Pausar micrófono
+                      </>
+                    ) : (
+                      <>
+                        <Mic size={15} />{' '}
+                        {room.status === 'waiting' ? 'Probar micrófono' : 'Activar micrófono'}
+                      </>
+                    )}
+                  </button>
+
+                  {micState === 'initializing' && (
+                    <span className="badge badge-waiting" style={{ padding: '6px 10px' }}>
+                      <Loader2 size={13} /> Iniciando micrófono...
+                    </span>
+                  )}
+
+                  {micState === 'ready' && (
+                    <span className="badge badge-grounded" style={{ padding: '5px 10px', gap: 8 }}>
+                      <span className="vu-meter" style={{ height: 14 }}>
+                        {barMultipliers.map((m, idx) => (
+                          <span
+                            key={idx}
+                            className="vu-bar"
+                            style={{
+                              height: `${Math.max(3, Math.round(3 + audioLevel * 11 * m))}px`,
+                            }}
+                          />
+                        ))}
+                      </span>
+                      Listo, ya podés hablar
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                  <label className="switch-label" title="Verte en tu pantalla">
+                    <span>Mi cámara</span>
+                    <input
+                      type="checkbox"
+                      checked={cameraPreviewOn}
+                      onChange={handleToggleLocalPreview}
+                      style={{ display: 'none' }}
+                    />
+                    <span className={`switch-track ${cameraPreviewOn ? 'on' : ''}`}>
+                      <span className="switch-thumb" />
+                    </span>
+                  </label>
+
+                  <label
+                    className="switch-label"
+                    title="Si está activo, los asistentes también ven tu video"
+                  >
+                    <span>Transmitir al público</span>
+                    <input
+                      type="checkbox"
+                      checked={broadcastCamera}
+                      onChange={handleToggleBroadcast}
+                      style={{ display: 'none' }}
+                    />
+                    <span className={`switch-track ${broadcastCamera ? 'on' : ''}`}>
+                      <span className="switch-thumb" />
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {(speechError || cameraError || !speechSupported) && (
+              <div style={{ width: '100%', fontSize: '0.8rem', color: '#fca5a5' }}>
+                {speechError || cameraError || 'Usá Chrome o Edge para reconocimiento de voz nativo, o escribí abajo manualmente.'}
+              </div>
+            )}
+          </section>
+
+          {/* Bottom Transcription Window (internal scroll only, never scrolls page) */}
+          <section className="speaker-transcript-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexShrink: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.86rem', fontWeight: 700 }}>
+                <span
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background:
+                      room.status === 'live'
+                        ? '#10b981'
+                        : room.status === 'waiting'
+                          ? '#f59e0b'
+                          : '#94a3b8',
+                  }}
+                />
+                {room.status === 'waiting'
+                  ? 'Vista previa local (el público todavía no te ve hasta iniciar)'
+                  : 'Transcripción en tiempo real'}
+              </div>
+              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                {getLanguageOption(room.sourceLanguage).name}
+              </span>
+            </div>
+
+            <div ref={transcriptBoxRef} className="speaker-transcript-scroll">
+              {room.status === 'waiting' ? (
+                <>
+                  {localPreviewLines.length === 0 && !localPreviewInterim && (
+                    <div style={{ color: 'var(--text-muted)', fontSize: '0.88rem', margin: 'auto', textAlign: 'center', maxWidth: 420 }}>
+                      Tocá <strong>Probar micrófono</strong>, esperá el cartel verde <strong>&ldquo;Listo, ya podés hablar&rdquo;</strong> y comprobá que tu voz se transcribe acá. Cuando quieras empezar, tocá <strong>Iniciar charla</strong> arriba.
+                    </div>
+                  )}
+
+                  {localPreviewLines.map((line, i) => (
+                    <div key={i} className="subtitle-item" style={{ borderColor: 'rgba(245, 158, 11, 0.35)', padding: '9px 12px' }}>
+                      <div style={{ fontSize: '0.68rem', color: '#fcd34d', marginBottom: 2 }}>
+                        PRUEBA LOCAL
+                      </div>
+                      <div style={{ fontSize: '0.94rem', lineHeight: 1.45 }}>{line}</div>
+                    </div>
+                  ))}
+
+                  {localPreviewInterim && (
+                    <div className="subtitle-item interim" style={{ padding: '9px 12px' }}>
+                      <div style={{ fontSize: '0.94rem', color: '#fde68a' }}>
+                        {localPreviewInterim}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {room.segments.length === 0 && !interimText && (
+                    <div style={{ color: 'var(--text-muted)', fontSize: '0.88rem', margin: 'auto', textAlign: 'center' }}>
+                      Sala en vivo. Hablá cuando el cartel marque <strong>&ldquo;Listo, ya podés hablar&rdquo;</strong> o escribí abajo.
+                    </div>
+                  )}
+
+                  {room.segments.map((seg) => (
+                    <div key={seg.id} className="subtitle-item" style={{ padding: '9px 12px' }}>
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginBottom: 2 }}>
+                        {formatOffset(seg.offsetMs)}
+                      </div>
+                      <div style={{ fontSize: '0.95rem', lineHeight: 1.45 }}>{seg.text}</div>
+                    </div>
+                  ))}
+
+                  {interimText && (
+                    <div className="subtitle-item interim" style={{ padding: '9px 12px' }}>
+                      <div style={{ fontSize: '0.95rem', color: '#c7d2fe' }}>{interimText}</div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <form
+              onSubmit={handleManualSubmit}
+              style={{ display: 'flex', gap: 8, marginTop: 10, flexShrink: 0 }}
+            >
+              <input
+                className="input"
+                style={{ padding: '9px 12px', fontSize: '0.88rem' }}
+                placeholder={
+                  room.status === 'live'
+                    ? 'Escribir frase manual...'
+                    : 'Iniciá la charla para poder enviar frases manuales al público'
+                }
+                value={manualText}
+                onChange={(e) => setManualText(e.target.value)}
+                disabled={room.status !== 'live'}
+              />
+              <button
+                className="btn btn-secondary"
+                type="submit"
+                disabled={room.status !== 'live' || !manualText.trim()}
+                style={{ padding: '9px 12px' }}
+              >
+                <Send size={15} />
+              </button>
+            </form>
+          </section>
+        </div>
+
+        {/* Right Compact Sidebar: QR & Audience Info */}
+        <aside className="speaker-right-col">
+          <section
+            className="card"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              textAlign: 'center',
+              gap: 12,
+              padding: 16,
+            }}
+          >
+            <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ margin: 0, fontSize: '1rem' }}>QR para el público</h2>
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                Código: <strong style={{ color: 'var(--text)', letterSpacing: '0.1em' }}>{room.id}</strong>
+              </span>
+            </div>
+
+            <div style={{ background: 'white', padding: 10, borderRadius: 14 }}>
+              <QRCodeSVG value={shareUrl} size={142} level="M" />
+            </div>
+
             <button
               className="btn btn-primary"
               onClick={() => setQrFullscreen(true)}
-              style={{ padding: '7px 12px', fontSize: '0.82rem' }}
+              style={{ width: '100%', padding: '9px 12px', fontSize: '0.88rem' }}
             >
-              <Maximize2 size={14} /> Proyectar
+              <Maximize2 size={15} /> Proyectar QR en pantalla completa
             </button>
-          </div>
 
-          <div style={{ background: 'white', padding: 11, borderRadius: 14 }}>
-            <QRCodeSVG value={shareUrl} size={140} level="M" />
-          </div>
-
-          <div style={{ width: '100%' }}>
-            <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: 8 }}>
-              Código de sala:{' '}
-              <strong style={{ color: 'var(--text)', letterSpacing: '0.14em', fontSize: '1rem' }}>
-                {room.id}
-              </strong>
-            </div>
-
-            {lanOrigins.length > 0 && (
-              <div style={{ marginBottom: 10, textAlign: 'left' }}>
-                <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: 4 }}>
-                  Dirección del QR (IP Wi-Fi para escanear desde el celular):
-                </label>
-                <select
-                  className="select"
-                  value={selectedOrigin}
-                  onChange={(e) => setSelectedOrigin(e.target.value)}
-                  style={{ fontSize: '0.83rem', padding: '8px 10px' }}
-                >
-                  {lanOrigins.map((origin) => (
-                    <option key={origin} value={origin}>
-                      {origin} (Red Wi-Fi local)
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {lanOrigins.length > 0 && (
+                <div style={{ textAlign: 'left' }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 3 }}>
+                    IP Wi-Fi para escanear desde el celular:
+                  </label>
+                  <select
+                    className="select"
+                    value={selectedOrigin}
+                    onChange={(e) => setSelectedOrigin(e.target.value)}
+                    style={{ fontSize: '0.8rem', padding: '7px 9px' }}
+                  >
+                    {lanOrigins.map((origin) => (
+                      <option key={origin} value={origin}>
+                        {origin} (Wi-Fi local)
+                      </option>
+                    ))}
+                    <option value={window.location.origin}>
+                      {window.location.origin} (Actual)
                     </option>
-                  ))}
-                  <option value={window.location.origin}>
-                    {window.location.origin} (Actual)
-                  </option>
-                </select>
-              </div>
-            )}
+                  </select>
+                </div>
+              )}
 
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                className="input"
-                readOnly
-                value={shareUrl}
-                style={{ fontSize: '0.81rem', padding: '8px 10px' }}
-              />
-              <button className="btn btn-secondary" onClick={copyLink} title="Copiar enlace">
-                {copied ? <Check size={16} color="#6ee7b7" /> : <Copy size={16} />}
-              </button>
-            </div>
-            <div style={{ marginTop: 10 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  className="input"
+                  readOnly
+                  value={shareUrl}
+                  style={{ fontSize: '0.78rem', padding: '7px 9px' }}
+                />
+                <button className="btn btn-secondary" onClick={copyLink} title="Copiar enlace" style={{ padding: '7px 10px' }}>
+                  {copied ? <Check size={15} color="#6ee7b7" /> : <Copy size={15} />}
+                </button>
+              </div>
+
               <a
                 href={`/room/${normalizedId}`}
                 target="_blank"
                 rel="noreferrer"
-                style={{ fontSize: '0.84rem', color: '#a5b4fc', textDecoration: 'underline' }}
+                style={{ fontSize: '0.82rem', color: '#a5b4fc', textDecoration: 'underline' }}
               >
                 Abrir vista de asistente en otra pestaña →
               </a>
             </div>
-          </div>
 
-          {stats.activeLanguages.length > 0 && (
-            <div style={{ width: '100%', textAlign: 'left', borderTop: '1px solid var(--border)', paddingTop: 12 }}>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 6 }}>
-                Idiomas activos en la audiencia:
+            {stats.activeLanguages.length > 0 && (
+              <div style={{ width: '100%', textAlign: 'left', borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginBottom: 5 }}>
+                  Idiomas activos en la audiencia:
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {stats.activeLanguages.map((code) => (
+                    <span key={code} className="badge badge-ended">
+                      {getLanguageOption(code).name}
+                    </span>
+                  ))}
+                </div>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {stats.activeLanguages.map((code) => (
-                  <span key={code} className="badge badge-ended">
-                    {getLanguageOption(code).name}
-                  </span>
+            )}
+          </section>
+
+          {room.unansweredQuestions.length > 0 && (
+            <section className="card" style={{ padding: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
+                <HelpCircle size={16} color="#fcd34d" />
+                <h3 style={{ margin: 0, fontSize: '0.92rem' }}>
+                  Preguntas sin cubrir ({room.unansweredQuestions.length})
+                </h3>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {room.unansweredQuestions.map((q) => (
+                  <div
+                    key={q.id}
+                    style={{
+                      background: 'var(--bg)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 9,
+                      padding: '8px 10px',
+                      fontSize: '0.84rem',
+                    }}
+                  >
+                    {q.question}
+                  </div>
                 ))}
               </div>
-            </div>
+            </section>
           )}
-        </section>
+        </aside>
       </div>
 
-      {room.unansweredQuestions.length > 0 && (
-        <section className="card" style={{ marginTop: 20 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-            <HelpCircle size={18} color="#fcd34d" />
-            <h3 style={{ margin: 0, fontSize: '1rem' }}>
-              Preguntas del público no cubiertas ({room.unansweredQuestions.length})
-            </h3>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {room.unansweredQuestions.map((q) => (
-              <div
-                key={q.id}
-                style={{
-                  background: 'var(--bg)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 10,
-                  padding: '10px 12px',
-                  fontSize: '0.9rem',
-                }}
-              >
-                {q.question}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Fullscreen Event Slide QR Modal */}
+      {/* Fullscreen Event Slide QR Modal (opaque background) */}
       {qrFullscreen && (
         <div
           style={{
