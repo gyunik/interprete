@@ -1,0 +1,15 @@
+{
+  "name": "escuchalo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Transcripción y traducción en vivo por QR, resumen post-evento y chat Q&A basado únicamente en lo hablado.",
+  "scripts": {
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install",
+    "dev": "concurrently -n \"SERVER,CLIENT\" -c \"cyan,green\" \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
