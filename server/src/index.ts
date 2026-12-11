@@ -19,6 +19,7 @@ import {
 import { SUPPORTED_LANGUAGES } from './types.js';
 
 const PORT = Number(process.env.PORT || 3001);
+const MAX_VIDEO_WATCHERS = Number(process.env.MAX_VIDEO_WATCHERS || 5);
 
 const app = express();
 app.use(cors());
@@ -34,6 +35,7 @@ const io = new Server(server, {
 
 const roomListeners = new Map<string, Map<string, string>>();
 const roomSpeakers = new Map<string, { socketId: string; cameraActive: boolean }>();
+const roomVideoWatchers = new Map<string, Set<string>>();
 
 function getListenerStats(roomId: string) {
   const listeners = roomListeners.get(roomId);
@@ -259,12 +261,30 @@ io.on('connection', (socket) => {
           .set(socket.id, payload.language || room.sourceLanguage);
 
         const speakerState = roomSpeakers.get(roomId);
-        socket.emit('camera-status', {
-          active: Boolean(speakerState?.cameraActive),
-        });
         if (speakerState?.cameraActive) {
-          io.to(speakerState.socketId).emit('webrtc-watcher-joined', {
-            watcherId: socket.id,
+          if (!roomVideoWatchers.has(roomId)) {
+            roomVideoWatchers.set(roomId, new Set());
+          }
+          const watchers = roomVideoWatchers.get(roomId)!;
+          if (watchers.size < MAX_VIDEO_WATCHERS) {
+            watchers.add(socket.id);
+            socket.emit('camera-status', {
+              active: true,
+              limitReached: false,
+            });
+            io.to(speakerState.socketId).emit('webrtc-watcher-joined', {
+              watcherId: socket.id,
+            });
+          } else {
+            socket.emit('camera-status', {
+              active: true,
+              limitReached: true,
+            });
+          }
+        } else {
+          socket.emit('camera-status', {
+            active: false,
+            limitReached: false,
           });
         }
       }
@@ -281,15 +301,43 @@ io.on('connection', (socket) => {
         socketId: socket.id,
         cameraActive: payload.active,
       });
-      socket.to(roomId).emit('camera-status', { active: payload.active });
 
-      if (payload.active) {
-        const listeners = roomListeners.get(roomId);
-        if (listeners && listeners.size > 0) {
-          socket.emit('webrtc-watchers-sync', {
-            watcherIds: Array.from(listeners.keys()),
-          });
+      if (!payload.active) {
+        roomVideoWatchers.delete(roomId);
+        socket.to(roomId).emit('camera-status', {
+          active: false,
+          limitReached: false,
+        });
+        return;
+      }
+
+      const listeners = roomListeners.get(roomId);
+      const watchers = new Set<string>();
+      roomVideoWatchers.set(roomId, watchers);
+      const allowedIds: string[] = [];
+
+      if (listeners && listeners.size > 0) {
+        for (const listenerId of listeners.keys()) {
+          if (watchers.size < MAX_VIDEO_WATCHERS) {
+            watchers.add(listenerId);
+            allowedIds.push(listenerId);
+            io.to(listenerId).emit('camera-status', {
+              active: true,
+              limitReached: false,
+            });
+          } else {
+            io.to(listenerId).emit('camera-status', {
+              active: true,
+              limitReached: true,
+            });
+          }
         }
+      }
+
+      if (allowedIds.length > 0) {
+        socket.emit('webrtc-watchers-sync', {
+          watcherIds: allowedIds,
+        });
       }
     }
   );
@@ -392,7 +440,11 @@ io.on('connection', (socket) => {
       const sp = roomSpeakers.get(roomId);
       if (sp && sp.cameraActive) {
         sp.cameraActive = false;
-        io.to(roomId).emit('camera-status', { active: false });
+        roomVideoWatchers.delete(roomId);
+        io.to(roomId).emit('camera-status', {
+          active: false,
+          limitReached: false,
+        });
       }
       io.to(roomId).emit('talk-ended', { endedAt: room.endedAt });
     }
@@ -414,17 +466,41 @@ io.on('connection', (socket) => {
         broadcastRoomStats(joinedRoomId);
       }
       const sp = roomSpeakers.get(joinedRoomId);
-      if (sp?.cameraActive) {
+      const watchers = roomVideoWatchers.get(joinedRoomId);
+      const wasWatching = watchers?.delete(socket.id) ?? false;
+
+      if (sp?.cameraActive && wasWatching) {
         io.to(sp.socketId).emit('webrtc-watcher-left', {
           watcherId: socket.id,
         });
+
+        // Promote next listener waiting without video if a slot freed up
+        if (listeners && watchers && watchers.size < MAX_VIDEO_WATCHERS) {
+          for (const candidateId of listeners.keys()) {
+            if (!watchers.has(candidateId)) {
+              watchers.add(candidateId);
+              io.to(candidateId).emit('camera-status', {
+                active: true,
+                limitReached: false,
+              });
+              io.to(sp.socketId).emit('webrtc-watcher-joined', {
+                watcherId: candidateId,
+              });
+              break;
+            }
+          }
+        }
       }
     } else if (joinedRoomId && joinedRole === 'speaker') {
       const sp = roomSpeakers.get(joinedRoomId);
       if (sp && sp.socketId === socket.id) {
         roomSpeakers.delete(joinedRoomId);
+        roomVideoWatchers.delete(joinedRoomId);
         if (sp.cameraActive) {
-          io.to(joinedRoomId).emit('camera-status', { active: false });
+          io.to(joinedRoomId).emit('camera-status', {
+            active: false,
+            limitReached: false,
+          });
         }
       }
     }

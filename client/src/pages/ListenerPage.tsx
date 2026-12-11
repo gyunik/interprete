@@ -100,11 +100,12 @@ export function ListenerPage() {
   const [asking, setAsking] = useState(false);
 
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraLimitReached, setCameraLimitReached] = useState(false);
   const [videoVisible, setVideoVisible] = useState(true);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
 
-  const subtitlesEndRef = useRef<HTMLDivElement | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const subtitlesBoxRef = useRef<HTMLDivElement | null>(null);
+  const chatBoxRef = useRef<HTMLDivElement | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
@@ -303,9 +304,13 @@ export function ListenerPage() {
       setRemoteStream(null);
     };
 
-    const onCameraStatus = (payload: { active: boolean }) => {
+    const onCameraStatus = (payload: {
+      active: boolean;
+      limitReached?: boolean;
+    }) => {
       setCameraActive(Boolean(payload.active));
-      if (!payload.active) {
+      setCameraLimitReached(Boolean(payload.limitReached));
+      if (!payload.active || payload.limitReached) {
         cleanupPeer();
       }
     };
@@ -386,14 +391,14 @@ export function ListenerPage() {
   }, [cameraActive, videoVisible, remoteStream]);
 
   useEffect(() => {
-    if (activeTab === 'subtitles') {
-      subtitlesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (activeTab === 'subtitles' && subtitlesBoxRef.current) {
+      subtitlesBoxRef.current.scrollTop = subtitlesBoxRef.current.scrollHeight;
     }
   }, [room?.segments.length, interimText, activeTab]);
 
   useEffect(() => {
-    if (activeTab === 'qa') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (activeTab === 'qa' && chatBoxRef.current) {
+      chatBoxRef.current.scrollTop = chatBoxRef.current.scrollHeight;
     }
   }, [messages.length, activeTab]);
 
@@ -604,9 +609,9 @@ export function ListenerPage() {
     FONT_SIZES[Math.min(FONT_SIZES.length - 1, fontScaleIdx + 1)];
 
   return (
-    <div className="container-narrow">
+    <div className="listener-viewport">
       {/* Top Bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
         <Link to="/">
           <BrandLogo size="sm" />
         </Link>
@@ -618,8 +623,8 @@ export function ListenerPage() {
         </div>
       </div>
 
-      {/* Sticky Event & Language Header */}
-      <header className="card sticky-header" style={{ marginBottom: 12, padding: '14px 16px' }}>
+      {/* Fixed Event & Language Header */}
+      <header className="card" style={{ padding: '12px 14px', flexShrink: 0 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
           <div>
             <h1 style={{ margin: 0, fontSize: '1.15rem', lineHeight: 1.25 }}>
@@ -718,65 +723,76 @@ export function ListenerPage() {
         </div>
       </header>
 
-      {/* Optional Live Speaker Video */}
+      {/* Optional Live Speaker Video (fixed above tabs/subtitles, never covered) */}
       {cameraActive && (
-        <section className="card" style={{ marginBottom: 12, padding: '12px 14px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: videoVisible ? 10 : 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.86rem', fontWeight: 600 }}>
-              <Video size={15} color="#6ee7b7" />
-              Video del orador
+        <section className="card" style={{ padding: '10px 12px', flexShrink: 0 }}>
+          {cameraLimitReached ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+              <AlertCircle size={16} color="#f59e0b" />
+              <span>
+                <strong>Video al límite de espectadores.</strong> Seguí la charla por subtítulos.
+              </span>
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => setVideoVisible((v) => !v)}
-            >
-              {videoVisible ? (
-                <>
-                  <EyeOff size={14} /> Ocultar
-                </>
-              ) : (
-                <>
-                  <Eye size={14} /> Ver video
-                </>
-              )}
-            </button>
-          </div>
-
-          {videoVisible && (
-            remoteStream ? (
-              <video
-                ref={remoteVideoRef}
-                autoPlay
-                playsInline
-                muted
-                style={{
-                  width: '100%',
-                  maxHeight: 240,
-                  borderRadius: 12,
-                  background: '#000',
-                  objectFit: 'cover',
-                  display: 'block',
-                }}
-              />
-            ) : (
-              <div
-                style={{
-                  height: 120,
-                  borderRadius: 12,
-                  background: 'var(--bg)',
-                  border: '1px solid var(--border)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
-                  color: 'var(--text-muted)',
-                  fontSize: '0.85rem',
-                }}
-              >
-                <Loader2 size={16} /> Conectando video del orador...
+          ) : (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: videoVisible ? 8 : 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.84rem', fontWeight: 600 }}>
+                  <Video size={15} color="#10b981" />
+                  Video del orador
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setVideoVisible((v) => !v)}
+                >
+                  {videoVisible ? (
+                    <>
+                      <EyeOff size={14} /> Ocultar
+                    </>
+                  ) : (
+                    <>
+                      <Eye size={14} /> Ver video
+                    </>
+                  )}
+                </button>
               </div>
-            )
+
+              {videoVisible && (
+                remoteStream ? (
+                  <video
+                    ref={remoteVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    style={{
+                      width: '100%',
+                      maxHeight: 175,
+                      borderRadius: 10,
+                      background: '#000',
+                      objectFit: 'cover',
+                      display: 'block',
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      height: 96,
+                      borderRadius: 10,
+                      background: 'var(--bg)',
+                      border: '1px solid var(--border)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      color: 'var(--text-muted)',
+                      fontSize: '0.84rem',
+                    }}
+                  >
+                    <Loader2 size={16} /> Conectando video del orador...
+                  </div>
+                )
+              )}
+            </>
           )}
         </section>
       )}
@@ -814,7 +830,7 @@ export function ListenerPage() {
       ) : (
         <>
           {/* Navigation Tabs */}
-          <div className="tabs" style={{ marginBottom: 14 }}>
+          <div className="tabs" style={{ flexShrink: 0 }}>
             <button
               className={`tab-btn ${activeTab === 'subtitles' ? 'active' : ''}`}
               onClick={() => setActiveTab('subtitles')}
@@ -842,12 +858,12 @@ export function ListenerPage() {
 
           {/* Tab 1: Subtitles */}
           {activeTab === 'subtitles' && (
-            <section>
+            <section style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
               {room.status === 'ended' && (
                 <div
                   style={{
-                    marginBottom: 12,
-                    padding: '12px 14px',
+                    flexShrink: 0,
+                    padding: '10px 12px',
                     borderRadius: 12,
                     background: 'rgba(99, 102, 241, 0.14)',
                     border: '1px solid rgba(99, 102, 241, 0.35)',
@@ -858,13 +874,13 @@ export function ListenerPage() {
                     flexWrap: 'wrap',
                   }}
                 >
-                  <span style={{ fontSize: '0.88rem' }}>
+                  <span style={{ fontSize: '0.85rem' }}>
                     La charla finalizó. Ya podés ver el resumen o preguntar lo que quedó pendiente.
                   </span>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       className="btn btn-primary"
-                      style={{ padding: '7px 12px', fontSize: '0.82rem' }}
+                      style={{ padding: '6px 11px', fontSize: '0.8rem' }}
                       onClick={() => {
                         setActiveTab('summary');
                         if (!summaryText && room.segments.length > 0) {
@@ -876,7 +892,7 @@ export function ListenerPage() {
                     </button>
                     <button
                       className="btn btn-secondary"
-                      style={{ padding: '7px 12px', fontSize: '0.82rem' }}
+                      style={{ padding: '6px 11px', fontSize: '0.8rem' }}
                       onClick={() => setActiveTab('qa')}
                     >
                       Hacer pregunta
@@ -885,7 +901,7 @@ export function ListenerPage() {
                 </div>
               )}
 
-              <div className="subtitle-stream">
+              <div ref={subtitlesBoxRef} className="listener-scroll-area">
                 {room.segments.length === 0 && !interimText && (
                   <div className="card" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 32 }}>
                     Charla iniciada. Esperando las primeras palabras de {room.speakerName}...
@@ -931,19 +947,18 @@ export function ListenerPage() {
 
                 {interimText && (
                   <div className="subtitle-item interim">
-                    <div style={{ fontSize: featuredFontSize, color: '#c7d2fe', lineHeight: 1.5, fontWeight: 500 }}>
+                    <div style={{ fontSize: featuredFontSize, color: 'var(--text)', lineHeight: 1.5, fontWeight: 500 }}>
                       {interimText}
                     </div>
                   </div>
                 )}
-                <div ref={subtitlesEndRef} />
               </div>
             </section>
           )}
 
           {/* Tab 2: Summary */}
           {activeTab === 'summary' && (
-            <section className="card">
+            <section className="card" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: '1.08rem', display: 'flex', alignItems: 'center', gap: 7 }}>
@@ -1008,8 +1023,8 @@ export function ListenerPage() {
 
           {/* Tab 3: Strict Grounded Q&A */}
           {activeTab === 'qa' && (
-            <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div>
+            <section className="card" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ flexShrink: 0 }}>
                 <h2 style={{ margin: 0, fontSize: '1.08rem' }}>
                   Preguntale a la charla
                 </h2>
@@ -1019,12 +1034,13 @@ export function ListenerPage() {
               </div>
 
               <div
+                ref={chatBoxRef}
                 style={{
+                  flex: 1,
+                  minHeight: 0,
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 10,
-                  minHeight: 220,
-                  maxHeight: '48vh',
                   overflowY: 'auto',
                   padding: 12,
                   background: 'var(--bg)',
@@ -1106,10 +1122,9 @@ export function ListenerPage() {
                       )}
                   </div>
                 ))}
-                <div ref={chatEndRef} />
               </div>
 
-              <form onSubmit={handleAskQuestion} style={{ display: 'flex', gap: 8 }}>
+              <form onSubmit={handleAskQuestion} style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
                 <input
                   className="input"
                   placeholder={`Escribí tu pregunta en ${activeLangObj.name}...`}
