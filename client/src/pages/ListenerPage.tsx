@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { FlagIcon } from '../components/FlagIcon';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { getSocket } from '../socket';
 import { RTC_CONFIG } from '../webrtc';
 import { SimpleMarkdown } from '../components/SimpleMarkdown';
@@ -110,6 +111,7 @@ export function ListenerPage() {
 
   useEffect(() => {
     if (oledMode) {
+      document.body.classList.remove('light-mode');
       document.body.classList.add('oled-mode');
       localStorage.setItem('interprete_oled', '1');
     } else {
@@ -608,9 +610,12 @@ export function ListenerPage() {
         <Link to="/">
           <BrandLogo size="sm" />
         </Link>
-        <Link to="/" className="btn btn-ghost">
-          <ArrowLeft size={13} /> Salas
-        </Link>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <ThemeToggle />
+          <Link to="/" className="btn btn-ghost">
+            <ArrowLeft size={13} /> Salas
+          </Link>
+        </div>
       </div>
 
       {/* Sticky Event & Language Header */}

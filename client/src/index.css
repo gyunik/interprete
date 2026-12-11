@@ -24,6 +24,108 @@ body.oled-mode {
   --text: #ffffff;
 }
 
+body.light-mode {
+  --bg: #f3f6fb;
+  --surface: #ffffff;
+  --surface-2: #eef2f8;
+  --border: #dce3ee;
+  --border-strong: #c2cde0;
+  --text: #0f172a;
+  --text-muted: #475569;
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-glow: rgba(79, 70, 229, 0.2);
+}
+
+body.light-mode .app-bg {
+  background:
+    radial-gradient(900px 420px at 50% -120px, rgba(79, 70, 229, 0.09), transparent 70%),
+    var(--bg);
+}
+
+body.light-mode .card,
+body.light-mode .speaker-topbar,
+body.light-mode .speaker-stage-card,
+body.light-mode .speaker-transcript-card {
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+body.light-mode .card-subtle {
+  background: #ffffff;
+}
+
+body.light-mode .sticky-header {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+body.light-mode .subtitle-item.history {
+  background: #f8fafc;
+}
+
+body.light-mode .subtitle-item.featured {
+  background: linear-gradient(180deg, rgba(79, 70, 229, 0.08), #ffffff);
+}
+
+body.light-mode .badge-live {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+body.light-mode .badge-waiting {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+body.light-mode .badge-ended {
+  background: #e2e8f0;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+
+body.light-mode .badge-grounded {
+  background: #d1fae5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+body.light-mode .badge-ungrounded {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+body.light-mode .markdown-box h3 {
+  color: #4338ca;
+}
+
+.theme-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.theme-pill-option {
+  width: 24px;
+  height: 22px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.theme-pill-option.active {
+  background: var(--primary);
+  color: #ffffff;
+}
+
 * {
   box-sizing: border-box;
 }

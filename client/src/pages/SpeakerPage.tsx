@@ -21,6 +21,7 @@ import {
   VideoOff,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { getSocket } from '../socket';
 import { RTC_CONFIG } from '../webrtc';
 import {
@@ -775,7 +776,7 @@ export function SpeakerPage() {
               style={{ padding: '7px 14px', fontSize: '0.85rem' }}
               onClick={handleStartTalk}
             >
-              <Play size={14} /> Iniciar charla
+              <Play size={14} /> Iniciar transmisión
             </button>
           )}
 
@@ -798,6 +799,8 @@ export function SpeakerPage() {
               <RotateCcw size={14} /> Reabrir sala
             </button>
           )}
+
+          <ThemeToggle />
 
           <Link to="/" className="btn btn-ghost">
             <ArrowLeft size={13} /> Inicio
@@ -921,9 +924,9 @@ export function SpeakerPage() {
 
                   <label
                     className="switch-label"
-                    title="Si está activo, los asistentes también ven tu video"
+                    title="Si está activo, los asistentes también ven tu cámara además de los subtítulos"
                   >
-                    <span>Transmitir al público</span>
+                    <span>Mostrar video al público</span>
                     <input
                       type="checkbox"
                       checked={broadcastCamera}
@@ -947,7 +950,7 @@ export function SpeakerPage() {
 
           {/* Bottom Transcription Window (internal scroll only, never scrolls page) */}
           <section className="speaker-transcript-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexShrink: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexShrink: 0, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.86rem', fontWeight: 700 }}>
                 <span
                   style={{
@@ -963,12 +966,38 @@ export function SpeakerPage() {
                   }}
                 />
                 {room.status === 'waiting'
-                  ? 'Vista previa local (el público todavía no te ve hasta iniciar)'
+                  ? 'Prueba local (no se publica hasta iniciar la transmisión)'
                   : 'Transcripción en tiempo real'}
               </div>
-              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                {getLanguageOption(room.sourceLanguage).name}
-              </span>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {room.status === 'waiting' && localPreviewLines.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ padding: '4px 9px', fontSize: '0.76rem' }}
+                    onClick={() => {
+                      setLocalPreviewLines([]);
+                      setLocalPreviewInterim('');
+                    }}
+                  >
+                    Limpiar prueba
+                  </button>
+                )}
+                {room.status === 'waiting' && (
+                  <button
+                    type="button"
+                    className="btn btn-success"
+                    style={{ padding: '5px 11px', fontSize: '0.78rem' }}
+                    onClick={handleStartTalk}
+                  >
+                    <Play size={12} /> Iniciar transmisión
+                  </button>
+                )}
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                  {getLanguageOption(room.sourceLanguage).name}
+                </span>
+              </div>
             </div>
 
             <div ref={transcriptBoxRef} className="speaker-transcript-scroll">
@@ -1064,15 +1093,20 @@ export function SpeakerPage() {
               padding: 16,
             }}
           >
-            <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ margin: 0, fontSize: '1rem' }}>QR para el público</h2>
-              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                Código: <strong style={{ color: 'var(--text)', letterSpacing: '0.1em' }}>{room.id}</strong>
-              </span>
+            <div style={{ width: '100%', textAlign: 'left' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <h2 style={{ margin: 0, fontSize: '1rem' }}>Acceso para el público</h2>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  Código: <strong style={{ color: 'var(--text)', letterSpacing: '0.1em' }}>{room.id}</strong>
+                </span>
+              </div>
+              <p style={{ margin: '4px 0 0', fontSize: '0.77rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+                El público escanea este QR con su celular para leer subtítulos en su idioma sin instalar nada.
+              </p>
             </div>
 
-            <div style={{ background: 'white', padding: 10, borderRadius: 14 }}>
-              <QRCodeSVG value={shareUrl} size={142} level="M" />
+            <div style={{ background: 'white', padding: 12, borderRadius: 16, border: '1px solid var(--border)' }}>
+              <QRCodeSVG value={shareUrl} size={184} level="M" />
             </div>
 
             <button
@@ -1201,7 +1235,7 @@ export function SpeakerPage() {
           </button>
 
           <div style={{ marginBottom: 18 }}>
-            <BrandLogo size="lg" />
+            <BrandLogo size="lg" showTagline />
           </div>
 
           <h2 style={{ fontSize: 'clamp(1.6rem, 3.5vw, 2.5rem)', margin: '0 0 8px', maxWidth: 800 }}>

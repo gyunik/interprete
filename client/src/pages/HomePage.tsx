@@ -10,6 +10,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { ThemeToggle } from '../components/ThemeToggle';
 import { SUPPORTED_LANGUAGES } from '../types';
 
 export function HomePage() {
@@ -60,10 +61,13 @@ export function HomePage() {
   return (
     <div className="container">
       <nav style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-        <BrandLogo size="md" />
-        <span className="badge badge-ended" style={{ fontSize: '0.75rem' }}>
-          <Sparkles size={12} color="#a5b4fc" /> En vivo por QR
-        </span>
+        <BrandLogo size="md" showTagline />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span className="badge badge-ended" style={{ fontSize: '0.75rem' }}>
+            <Sparkles size={12} color="#6366f1" /> En vivo por QR
+          </span>
+          <ThemeToggle />
+        </div>
       </nav>
 
       <header style={{ textAlign: 'center', margin: '10px 0 32px' }}>
