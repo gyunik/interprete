@@ -182,28 +182,28 @@ body.oled-mode .app-bg {
 }
 
 .home-viewport {
-  max-width: 1120px;
+  max-width: min(1240px, 94vw);
   margin: 0 auto;
-  padding: 10px 16px 12px;
+  padding: clamp(10px, 2vh, 24px) 16px;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 10px;
+  gap: clamp(10px, 2.2vh, 22px);
 }
 
 .home-viewport .card {
-  padding: 13px 16px;
+  padding: clamp(13px, 2.4vh, 24px) clamp(16px, 2.2vw, 24px);
 }
 
 .home-viewport .input,
 .home-viewport .select {
-  padding: 7px 10px;
-  font-size: 0.88rem;
+  padding: clamp(7px, 1.3vh, 12px) clamp(10px, 1.2vw, 14px);
+  font-size: clamp(0.86rem, min(1.15vw, 1.8vh), 1.02rem);
 }
 
 .home-viewport .card-subtle {
-  padding: 10px 12px;
+  padding: clamp(10px, 1.8vh, 16px) clamp(12px, 1.5vw, 18px);
 }
 
 @media (max-width: 860px) {

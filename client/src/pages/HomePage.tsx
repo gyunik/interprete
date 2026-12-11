@@ -73,8 +73,8 @@ export function HomePage() {
       <header style={{ textAlign: 'center' }}>
         <h1
           style={{
-            fontSize: 'clamp(1.45rem, 2.8vw, 2rem)',
-            margin: '0 0 5px',
+            fontSize: 'clamp(1.45rem, min(3vw, 4.2vh), 2.5rem)',
+            margin: '0 0 clamp(4px, 0.9vh, 10px)',
             letterSpacing: '-0.035em',
             lineHeight: 1.12,
           }}
@@ -90,20 +90,20 @@ export function HomePage() {
             cualquier idioma
           </span>
         </h1>
-        <p style={{ color: 'var(--text-muted)', maxWidth: 680, margin: '0 auto', lineHeight: 1.4, fontSize: '0.86rem' }}>
+        <p style={{ color: 'var(--text-muted)', maxWidth: 740, margin: '0 auto', lineHeight: 1.45, fontSize: 'clamp(0.84rem, min(1.25vw, 1.85vh), 1.04rem)' }}>
           Proyectá un código QR al empezar tu evento. El público escanea desde el navegador —sin instalar apps—, lee subtítulos en vivo en su idioma y al finalizar obtiene resumen y Q&A con IA.
         </p>
       </header>
 
-      <div className="grid-2" style={{ gap: 14 }}>
+      <div className="grid-2" style={{ gap: 'clamp(12px, 2vw, 20px)' }}>
         {/* Speaker Card */}
         <section className="card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11, marginBottom: 'clamp(10px, 1.8vh, 16px)' }}>
             <div
               style={{
-                width: 36,
-                height: 36,
-                borderRadius: 10,
+                width: 'clamp(36px, 4.5vh, 44px)',
+                height: 'clamp(36px, 4.5vh, 44px)',
+                borderRadius: 11,
                 background: 'rgba(99, 102, 241, 0.18)',
                 border: '1px solid rgba(99, 102, 241, 0.35)',
                 display: 'grid',
@@ -112,20 +112,20 @@ export function HomePage() {
                 flexShrink: 0,
               }}
             >
-              <Mic size={18} />
+              <Mic size={19} />
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '1.03rem' }}>Soy Orador / Organizador</h2>
-              <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+              <h2 style={{ margin: 0, fontSize: 'clamp(1rem, min(1.4vw, 2.2vh), 1.22rem)' }}>Soy Orador / Organizador</h2>
+              <p style={{ margin: 0, fontSize: 'clamp(0.76rem, min(1.05vw, 1.65vh), 0.88rem)', color: 'var(--text-muted)' }}>
                 Creá la sala, probá tu micrófono y proyectá el QR
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleCreateRoom} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <form onSubmit={handleCreateRoom} style={{ display: 'flex', flexDirection: 'column', gap: 'clamp(8px, 1.4vh, 13px)' }}>
             <div className="grid-2" style={{ gridTemplateColumns: '2fr 1fr', gap: 10 }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.77rem', color: 'var(--text-muted)', marginBottom: 3 }}>
+                <label style={{ display: 'block', fontSize: 'clamp(0.75rem, min(1vw, 1.55vh), 0.86rem)', color: 'var(--text-muted)', marginBottom: 4 }}>
                   Título de la charla
                 </label>
                 <input
@@ -137,7 +137,7 @@ export function HomePage() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.77rem', color: 'var(--text-muted)', marginBottom: 3 }}>
+                <label style={{ display: 'block', fontSize: 'clamp(0.75rem, min(1vw, 1.55vh), 0.86rem)', color: 'var(--text-muted)', marginBottom: 4 }}>
                   Inicio (opcional)
                 </label>
                 <input
@@ -151,7 +151,7 @@ export function HomePage() {
 
             <div className="grid-2" style={{ gap: 10 }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.77rem', color: 'var(--text-muted)', marginBottom: 3 }}>
+                <label style={{ display: 'block', fontSize: 'clamp(0.75rem, min(1vw, 1.55vh), 0.86rem)', color: 'var(--text-muted)', marginBottom: 4 }}>
                   Tu nombre
                 </label>
                 <input
@@ -163,7 +163,7 @@ export function HomePage() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.77rem', color: 'var(--text-muted)', marginBottom: 3 }}>
+                <label style={{ display: 'block', fontSize: 'clamp(0.75rem, min(1vw, 1.55vh), 0.86rem)', color: 'var(--text-muted)', marginBottom: 4 }}>
                   Idioma en el que hablás
                 </label>
                 <select
@@ -181,12 +181,12 @@ export function HomePage() {
             </div>
 
             {createError && (
-              <div style={{ color: '#fca5a5', fontSize: '0.82rem' }}>{createError}</div>
+              <div style={{ color: '#fca5a5', fontSize: '0.84rem' }}>{createError}</div>
             )}
 
-            <button className="btn btn-primary" type="submit" disabled={creating} style={{ marginTop: 2, padding: '9px 14px', fontSize: '0.89rem' }}>
+            <button className="btn btn-primary" type="submit" disabled={creating} style={{ marginTop: 2, padding: 'clamp(9px, 1.5vh, 13px) 16px', fontSize: 'clamp(0.88rem, min(1.15vw, 1.85vh), 1rem)' }}>
               {creating ? 'Creando sala...' : 'Crear sala y generar QR'}
-              <ArrowRight size={15} />
+              <ArrowRight size={16} />
             </button>
           </form>
         </section>
@@ -194,12 +194,12 @@ export function HomePage() {
         {/* Listener Card */}
         <section className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 11, marginBottom: 'clamp(10px, 1.8vh, 16px)' }}>
               <div
                 style={{
-                  width: 36,
-                  height: 36,
-                  borderRadius: 10,
+                  width: 'clamp(36px, 4.5vh, 44px)',
+                  height: 'clamp(36px, 4.5vh, 44px)',
+                  borderRadius: 11,
                   background: 'rgba(16, 185, 129, 0.15)',
                   border: '1px solid rgba(16, 185, 129, 0.35)',
                   display: 'grid',
@@ -208,19 +208,19 @@ export function HomePage() {
                   flexShrink: 0,
                 }}
               >
-                <QrCode size={18} />
+                <QrCode size={19} />
               </div>
               <div>
-                <h2 style={{ margin: 0, fontSize: '1.03rem' }}>Soy Asistente</h2>
-                <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                <h2 style={{ margin: 0, fontSize: 'clamp(1rem, min(1.4vw, 2.2vh), 1.22rem)' }}>Soy Asistente</h2>
+                <p style={{ margin: 0, fontSize: 'clamp(0.76rem, min(1.05vw, 1.65vh), 0.88rem)', color: 'var(--text-muted)' }}>
                   Escaneá el QR del salón o ingresá el código
                 </p>
               </div>
             </div>
 
-            <form onSubmit={handleJoinRoom} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <form onSubmit={handleJoinRoom} style={{ display: 'flex', flexDirection: 'column', gap: 'clamp(8px, 1.4vh, 13px)' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.77rem', color: 'var(--text-muted)', marginBottom: 3 }}>
+                <label style={{ display: 'block', fontSize: 'clamp(0.75rem, min(1vw, 1.55vh), 0.86rem)', color: 'var(--text-muted)', marginBottom: 4 }}>
                   Código de sala (6 caracteres)
                 </label>
                 <input
@@ -233,29 +233,29 @@ export function HomePage() {
                     textTransform: 'uppercase',
                     letterSpacing: '0.16em',
                     fontWeight: 700,
-                    fontSize: '0.96rem',
+                    fontSize: 'clamp(0.95rem, min(1.3vw, 2vh), 1.12rem)',
                     textAlign: 'center',
                   }}
                 />
               </div>
 
-              <button className="btn btn-secondary" type="submit" disabled={!joinCode.trim()} style={{ padding: '9px 14px', fontSize: '0.89rem' }}>
+              <button className="btn btn-secondary" type="submit" disabled={!joinCode.trim()} style={{ padding: 'clamp(9px, 1.5vh, 13px) 16px', fontSize: 'clamp(0.88rem, min(1.15vw, 1.85vh), 1rem)' }}>
                 Entrar a la charla
-                <ArrowRight size={15} />
+                <ArrowRight size={16} />
               </button>
             </form>
           </div>
 
           <div
             style={{
-              marginTop: 10,
-              padding: '9px 12px',
-              borderRadius: 10,
+              marginTop: 'clamp(10px, 1.8vh, 16px)',
+              padding: 'clamp(9px, 1.5vh, 13px) 13px',
+              borderRadius: 11,
               background: 'var(--bg)',
               border: '1px solid var(--border)',
-              fontSize: '0.78rem',
+              fontSize: 'clamp(0.77rem, min(1.05vw, 1.65vh), 0.88rem)',
               color: 'var(--text-muted)',
-              lineHeight: 1.4,
+              lineHeight: 1.42,
             }}
           >
             Sin registros ni descargas. Solo elegís tu idioma y seguís la charla en directo desde tu navegador.
@@ -264,30 +264,30 @@ export function HomePage() {
       </div>
 
       {/* How it works strip */}
-      <section className="grid-3" style={{ gap: 10 }}>
+      <section className="grid-3" style={{ gap: 'clamp(10px, 1.4vw, 16px)' }}>
         <div className="card-subtle">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, marginBottom: 3, fontSize: '0.85rem' }}>
-            <Subtitles size={15} color="#818cf8" /> 1. Subtítulos en directo
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, marginBottom: 4, fontSize: 'clamp(0.84rem, min(1.15vw, 1.8vh), 0.98rem)' }}>
+            <Subtitles size={16} color="#818cf8" /> 1. Subtítulos en directo
           </div>
-          <div style={{ fontSize: '0.77rem', color: 'var(--text-muted)', lineHeight: 1.38 }}>
+          <div style={{ fontSize: 'clamp(0.76rem, min(1.02vw, 1.6vh), 0.88rem)', color: 'var(--text-muted)', lineHeight: 1.42 }}>
             Modo lectura de auditorio con texto ajustable y pantalla siempre activa en el celular.
           </div>
         </div>
 
         <div className="card-subtle">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, marginBottom: 3, fontSize: '0.85rem' }}>
-            <FileText size={15} color="#34d399" /> 2. Resumen al finalizar
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, marginBottom: 4, fontSize: 'clamp(0.84rem, min(1.15vw, 1.8vh), 0.98rem)' }}>
+            <FileText size={16} color="#34d399" /> 2. Resumen al finalizar
           </div>
-          <div style={{ fontSize: '0.77rem', color: 'var(--text-muted)', lineHeight: 1.38 }}>
+          <div style={{ fontSize: 'clamp(0.76rem, min(1.02vw, 1.6vh), 0.88rem)', color: 'var(--text-muted)', lineHeight: 1.42 }}>
             Cada asistente obtiene los puntos clave traducidos a su idioma, listos para copiar o descargar.
           </div>
         </div>
 
         <div className="card-subtle">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, marginBottom: 3, fontSize: '0.85rem' }}>
-            <MessageSquareText size={15} color="#fbbf24" /> 3. Preguntas sin miedo
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, marginBottom: 4, fontSize: 'clamp(0.84rem, min(1.15vw, 1.8vh), 0.98rem)' }}>
+            <MessageSquareText size={16} color="#fbbf24" /> 3. Preguntas sin miedo
           </div>
-          <div style={{ fontSize: '0.77rem', color: 'var(--text-muted)', lineHeight: 1.38 }}>
+          <div style={{ fontSize: 'clamp(0.76rem, min(1.02vw, 1.6vh), 0.88rem)', color: 'var(--text-muted)', lineHeight: 1.42 }}>
             Chat IA que responde únicamente con lo hablado, o envía al orador las dudas no cubiertas.
           </div>
         </div>
