@@ -181,6 +181,104 @@ body.oled-mode .app-bg {
   padding: 20px 16px 56px;
 }
 
+.home-viewport {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 14px 16px 16px;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+}
+
+.home-viewport .card {
+  padding: 16px 18px;
+}
+
+.home-viewport .input,
+.home-viewport .select {
+  padding: 9px 12px;
+  font-size: 0.92rem;
+}
+
+.home-viewport .card-subtle {
+  padding: 12px 14px;
+}
+
+@media (max-width: 860px) {
+  .home-viewport {
+    justify-content: flex-start;
+    padding: 16px 14px 32px;
+    gap: 18px;
+  }
+}
+
+.brand-logo-svg {
+  overflow: visible;
+}
+
+.brand-wave,
+.brand-ribbon {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.brand-wave {
+  animation: logoWavePulse 2.4s ease-in-out infinite;
+}
+
+.brand-wave-1 {
+  animation-delay: 0s;
+}
+
+.brand-wave-2 {
+  animation-delay: 0.25s;
+}
+
+.brand-wave-3 {
+  animation-delay: 0.5s;
+}
+
+.brand-ribbon-left {
+  animation: logoRibbonBreathe 3.2s ease-in-out infinite;
+}
+
+.brand-ribbon-right {
+  animation: logoRibbonBreathe 3.2s ease-in-out infinite reverse;
+}
+
+@keyframes logoWavePulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes logoRibbonBreathe {
+  0%,
+  100% {
+    transform: scale(0.98) translateY(0px);
+    filter: drop-shadow(0 0 0px rgba(99, 102, 241, 0));
+  }
+  50% {
+    transform: scale(1.03) translateY(-0.8px);
+    filter: drop-shadow(0 0 4px rgba(59, 130, 246, 0.35));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-wave,
+  .brand-ribbon {
+    animation: none;
+  }
+}
+
 .container-narrow {
   max-width: 780px;
   margin: 0 auto;
