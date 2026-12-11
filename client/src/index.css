@@ -184,33 +184,33 @@ body.oled-mode .app-bg {
 .home-viewport {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 14px 16px 16px;
+  padding: 10px 16px 12px;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 16px;
+  gap: 10px;
 }
 
 .home-viewport .card {
-  padding: 16px 18px;
+  padding: 13px 16px;
 }
 
 .home-viewport .input,
 .home-viewport .select {
-  padding: 9px 12px;
-  font-size: 0.92rem;
+  padding: 7px 10px;
+  font-size: 0.88rem;
 }
 
 .home-viewport .card-subtle {
-  padding: 12px 14px;
+  padding: 10px 12px;
 }
 
 @media (max-width: 860px) {
   .home-viewport {
     justify-content: flex-start;
     padding: 16px 14px 32px;
-    gap: 18px;
+    gap: 16px;
   }
 }
 
@@ -224,8 +224,12 @@ body.oled-mode .app-bg {
   transform-origin: center;
 }
 
-.brand-wave {
-  animation: logoWavePulse 2.4s ease-in-out infinite;
+.brand-wave-left {
+  animation: logoWaveLeft 1.9s ease-in-out infinite;
+}
+
+.brand-wave-right {
+  animation: logoWaveRight 1.9s ease-in-out infinite;
 }
 
 .brand-wave-1 {
@@ -233,42 +237,54 @@ body.oled-mode .app-bg {
 }
 
 .brand-wave-2 {
-  animation-delay: 0.25s;
+  animation-delay: 0.22s;
 }
 
 .brand-wave-3 {
-  animation-delay: 0.5s;
+  animation-delay: 0.44s;
 }
 
 .brand-ribbon-left {
-  animation: logoRibbonBreathe 3.2s ease-in-out infinite;
+  animation: logoRibbonBreathe 2.4s ease-in-out infinite;
 }
 
 .brand-ribbon-right {
-  animation: logoRibbonBreathe 3.2s ease-in-out infinite reverse;
+  animation: logoRibbonBreathe 2.4s ease-in-out infinite reverse;
 }
 
-@keyframes logoWavePulse {
+@keyframes logoWaveLeft {
   0%,
   100% {
-    opacity: 0.45;
-    transform: scale(0.92);
+    opacity: 0.22;
+    transform: translateX(1px) scaleY(0.82);
   }
   50% {
     opacity: 1;
-    transform: scale(1.06);
+    transform: translateX(-2.5px) scaleY(1.12);
+  }
+}
+
+@keyframes logoWaveRight {
+  0%,
+  100% {
+    opacity: 0.22;
+    transform: translateX(-1px) scaleY(0.82);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(2.5px) scaleY(1.12);
   }
 }
 
 @keyframes logoRibbonBreathe {
   0%,
   100% {
-    transform: scale(0.98) translateY(0px);
+    transform: scale(0.95) translateY(0.8px);
     filter: drop-shadow(0 0 0px rgba(99, 102, 241, 0));
   }
   50% {
-    transform: scale(1.03) translateY(-0.8px);
-    filter: drop-shadow(0 0 4px rgba(59, 130, 246, 0.35));
+    transform: scale(1.06) translateY(-1.2px);
+    filter: drop-shadow(0 0 6px rgba(59, 130, 246, 0.55));
   }
 }
 

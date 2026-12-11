@@ -33,14 +33,14 @@ export function BrandLogo({
         </defs>
 
         {/* Outer & inner left sound waves */}
-        <path className="brand-wave brand-wave-3" d="M8 25C6.2 29.3 6.2 34.7 8 39" stroke="url(#interpWaveLeft)" strokeWidth="3.2" strokeLinecap="round" />
-        <path className="brand-wave brand-wave-2" d="M13.5 21C10.8 27.6 10.8 36.4 13.5 43" stroke="url(#interpWaveLeft)" strokeWidth="3.4" strokeLinecap="round" />
-        <path className="brand-wave brand-wave-1" d="M19.5 17C15.8 25.8 15.8 38.2 19.5 47" stroke="url(#interpWaveLeft)" strokeWidth="3.6" strokeLinecap="round" />
+        <path className="brand-wave brand-wave-left brand-wave-3" d="M8 25C6.2 29.3 6.2 34.7 8 39" stroke="url(#interpWaveLeft)" strokeWidth="3.2" strokeLinecap="round" />
+        <path className="brand-wave brand-wave-left brand-wave-2" d="M13.5 21C10.8 27.6 10.8 36.4 13.5 43" stroke="url(#interpWaveLeft)" strokeWidth="3.4" strokeLinecap="round" />
+        <path className="brand-wave brand-wave-left brand-wave-1" d="M19.5 17C15.8 25.8 15.8 38.2 19.5 47" stroke="url(#interpWaveLeft)" strokeWidth="3.6" strokeLinecap="round" />
 
         {/* Outer & inner right sound waves */}
-        <path className="brand-wave brand-wave-3" d="M56 25C57.8 29.3 57.8 34.7 56 39" stroke="url(#interpWaveRight)" strokeWidth="3.2" strokeLinecap="round" />
-        <path className="brand-wave brand-wave-2" d="M50.5 21C53.2 27.6 53.2 36.4 50.5 43" stroke="url(#interpWaveRight)" strokeWidth="3.4" strokeLinecap="round" />
-        <path className="brand-wave brand-wave-1" d="M44.5 17C48.2 25.8 48.2 38.2 44.5 47" stroke="url(#interpWaveRight)" strokeWidth="3.6" strokeLinecap="round" />
+        <path className="brand-wave brand-wave-right brand-wave-3" d="M56 25C57.8 29.3 57.8 34.7 56 39" stroke="url(#interpWaveRight)" strokeWidth="3.2" strokeLinecap="round" />
+        <path className="brand-wave brand-wave-right brand-wave-2" d="M50.5 21C53.2 27.6 53.2 36.4 50.5 43" stroke="url(#interpWaveRight)" strokeWidth="3.4" strokeLinecap="round" />
+        <path className="brand-wave brand-wave-right brand-wave-1" d="M44.5 17C48.2 25.8 48.2 38.2 44.5 47" stroke="url(#interpWaveRight)" strokeWidth="3.6" strokeLinecap="round" />
 
         {/* Central intertwined ribbons */}
         <path
