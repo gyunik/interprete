@@ -489,7 +489,7 @@ export function SpeakerPage() {
     });
   }
 
-  function startListening() {
+  async function startListening() {
     if (!room) return;
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
@@ -502,6 +502,11 @@ export function SpeakerPage() {
     setSpeechError('');
     setMicState('initializing');
     shouldKeepListeningRef.current = true;
+
+    // Warm up microphone stream before SpeechRecognition starts to avoid mid-start audio glitches
+    await startAudioMeter();
+    if (!shouldKeepListeningRef.current) return;
+
     const recognition = new Ctor();
     recognition.continuous = true;
     recognition.interimResults = true;
@@ -509,7 +514,6 @@ export function SpeakerPage() {
 
     const markReady = () => {
       setMicState('ready');
-      startAudioMeter();
     };
 
     recognition.onaudiostart = markReady;
@@ -570,6 +574,7 @@ export function SpeakerPage() {
 
     recognition.onend = () => {
       if (shouldKeepListeningRef.current) {
+        setMicState('initializing');
         try {
           recognition.start();
         } catch {
