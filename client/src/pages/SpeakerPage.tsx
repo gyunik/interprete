@@ -126,6 +126,7 @@ export function SpeakerPage() {
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
 
   const speechSupported = getSpeechRecognitionCtor() !== null;
+  const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const listening = micState !== 'off';
 
   useEffect(() => {
@@ -503,9 +504,11 @@ export function SpeakerPage() {
     setMicState('initializing');
     shouldKeepListeningRef.current = true;
 
-    // Warm up microphone stream before SpeechRecognition starts to avoid mid-start audio glitches
-    await startAudioMeter();
-    if (!shouldKeepListeningRef.current) return;
+    // On mobile, skip getUserMedia audio meter so SpeechRecognition keeps exclusive mic access
+    if (!isMobileDevice) {
+      await startAudioMeter();
+      if (!shouldKeepListeningRef.current) return;
+    }
 
     const recognition = new Ctor();
     recognition.continuous = true;
@@ -897,17 +900,21 @@ export function SpeakerPage() {
 
                   {micState === 'ready' && (
                     <span className="badge badge-grounded" style={{ padding: '5px 10px', gap: 8 }}>
-                      <span className="vu-meter" style={{ height: 14 }}>
-                        {barMultipliers.map((m, idx) => (
-                          <span
-                            key={idx}
-                            className="vu-bar"
-                            style={{
-                              height: `${Math.max(3, Math.round(3 + audioLevel * 11 * m))}px`,
-                            }}
-                          />
-                        ))}
-                      </span>
+                      {isMobileDevice ? (
+                        <span className="pulse-dot" style={{ background: '#10b981' }} />
+                      ) : (
+                        <span className="vu-meter" style={{ height: 14 }}>
+                          {barMultipliers.map((m, idx) => (
+                            <span
+                              key={idx}
+                              className="vu-bar"
+                              style={{
+                                height: `${Math.max(3, Math.round(3 + audioLevel * 11 * m))}px`,
+                              }}
+                            />
+                          ))}
+                        </span>
+                      )}
                       Listo, ya podés hablar
                     </span>
                   )}
