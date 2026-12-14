@@ -19,6 +19,7 @@ import {
   Clock,
   Loader2,
   VideoOff,
+  Volume2,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -106,6 +107,8 @@ export function SpeakerPage() {
   const [interimText, setInterimText] = useState('');
   const [localPreviewLines, setLocalPreviewLines] = useState<string[]>([]);
   const [localPreviewInterim, setLocalPreviewInterim] = useState('');
+  const [recordingTestAudio, setRecordingTestAudio] = useState(false);
+  const [testAudioUrl, setTestAudioUrl] = useState<string | null>(null);
   const [manualText, setManualText] = useState('');
 
   // Independent camera controls: local preview vs public WebRTC broadcast
@@ -124,6 +127,10 @@ export function SpeakerPage() {
   const videoStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const testRecorderRef = useRef<MediaRecorder | null>(null);
+  const testStreamRef = useRef<MediaStream | null>(null);
+  const testTimerRef = useRef<number | null>(null);
+  const testAudioUrlRef = useRef<string | null>(null);
 
   const speechSupported = getSpeechRecognitionCtor() !== null;
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -470,11 +477,97 @@ export function SpeakerPage() {
     }
   }, [cameraPreviewOn]);
 
+  function clearTestAudio() {
+    if (testTimerRef.current !== null) {
+      window.clearTimeout(testTimerRef.current);
+      testTimerRef.current = null;
+    }
+    if (testRecorderRef.current && testRecorderRef.current.state !== 'inactive') {
+      testRecorderRef.current.stop();
+    }
+    testRecorderRef.current = null;
+    testStreamRef.current?.getTracks().forEach((t) => t.stop());
+    testStreamRef.current = null;
+    if (testAudioUrlRef.current) {
+      URL.revokeObjectURL(testAudioUrlRef.current);
+      testAudioUrlRef.current = null;
+    }
+    setRecordingTestAudio(false);
+    setTestAudioUrl(null);
+  }
+
+  async function handleToggleTestAudio() {
+    if (recordingTestAudio) {
+      if (testTimerRef.current !== null) {
+        window.clearTimeout(testTimerRef.current);
+        testTimerRef.current = null;
+      }
+      if (testRecorderRef.current && testRecorderRef.current.state !== 'inactive') {
+        testRecorderRef.current.stop();
+      }
+      return;
+    }
+
+    setSpeechError('');
+    if (testAudioUrlRef.current) {
+      URL.revokeObjectURL(testAudioUrlRef.current);
+      testAudioUrlRef.current = null;
+      setTestAudioUrl(null);
+    }
+
+    try {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        throw new Error('Tu navegador no soporta grabación de prueba de audio.');
+      }
+      const reusedStream = audioStreamRef.current;
+      const stream = reusedStream || (await navigator.mediaDevices.getUserMedia({ audio: true }));
+      if (!reusedStream) {
+        testStreamRef.current = stream;
+      }
+
+      const chunks: BlobPart[] = [];
+      const recorder = new MediaRecorder(stream);
+      testRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        testStreamRef.current?.getTracks().forEach((t) => t.stop());
+        testStreamRef.current = null;
+        testRecorderRef.current = null;
+        setRecordingTestAudio(false);
+        if (chunks.length > 0) {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const url = URL.createObjectURL(blob);
+          testAudioUrlRef.current = url;
+          setTestAudioUrl(url);
+        }
+      };
+
+      setRecordingTestAudio(true);
+      recorder.start();
+      testTimerRef.current = window.setTimeout(() => {
+        testTimerRef.current = null;
+        if (recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+      }, 5000);
+    } catch (err) {
+      setRecordingTestAudio(false);
+      setSpeechError(
+        err instanceof Error ? err.message : 'No se pudo grabar el audio de prueba.'
+      );
+    }
+  }
+
   useEffect(() => {
     return () => {
       shouldKeepListeningRef.current = false;
       recognitionRef.current?.stop();
       stopAudioMeter();
+      clearTestAudio();
       peerConnectionsRef.current.forEach((pc) => pc.close());
       peerConnectionsRef.current.clear();
       videoStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -616,6 +709,7 @@ export function SpeakerPage() {
     roomStatusRef.current = 'live';
     setLocalPreviewLines([]);
     setLocalPreviewInterim('');
+    clearTestAudio();
     getSocket().emit('start-talk', { roomId: normalizedId });
     setRoom((prev) =>
       prev
@@ -982,8 +1076,27 @@ export function SpeakerPage() {
                   : 'Transcripción en tiempo real'}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {room.status === 'waiting' && localPreviewLines.length > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {room.status === 'waiting' && (
+                  <button
+                    type="button"
+                    className={`btn ${recordingTestAudio ? 'btn-danger' : 'btn-ghost'}`}
+                    style={{ padding: '4px 9px', fontSize: '0.76rem' }}
+                    onClick={handleToggleTestAudio}
+                    title="Graba hasta 5 segundos de tu micrófono para escucharte antes de empezar"
+                  >
+                    {recordingTestAudio ? (
+                      <>
+                        <Square size={11} /> Detener (5s)
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 size={12} /> Escuchar mi voz
+                      </>
+                    )}
+                  </button>
+                )}
+                {room.status === 'waiting' && (localPreviewLines.length > 0 || testAudioUrl) && (
                   <button
                     type="button"
                     className="btn btn-ghost"
@@ -991,6 +1104,7 @@ export function SpeakerPage() {
                     onClick={() => {
                       setLocalPreviewLines([]);
                       setLocalPreviewInterim('');
+                      clearTestAudio();
                     }}
                   >
                     Limpiar prueba
@@ -1011,6 +1125,27 @@ export function SpeakerPage() {
                 </span>
               </div>
             </div>
+
+            {room.status === 'waiting' && testAudioUrl && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  marginBottom: 8,
+                  padding: '6px 10px',
+                  borderRadius: 10,
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  flexShrink: 0,
+                }}
+              >
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                  Audio de prueba:
+                </span>
+                <audio controls autoPlay src={testAudioUrl} style={{ height: 30, flex: 1, minWidth: 0 }} />
+              </div>
+            )}
 
             <div ref={transcriptBoxRef} className="speaker-transcript-scroll">
               {room.status === 'waiting' ? (
