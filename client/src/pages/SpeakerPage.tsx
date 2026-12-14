@@ -1308,6 +1308,14 @@ export function SpeakerPage() {
               >
                 Abrir vista de asistente en otra pestaña →
               </a>
+              <a
+                href={`/stage/${normalizedId}`}
+                target="_blank"
+                rel="noreferrer"
+                style={{ fontSize: '0.82rem', color: '#6ee7b7', textDecoration: 'underline' }}
+              >
+                Abrir modo Pantalla Gigante / OBS →
+              </a>
             </div>
 
             {stats.activeLanguages.length > 0 && (

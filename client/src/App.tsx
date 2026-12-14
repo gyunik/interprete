@@ -4,6 +4,7 @@ import { applyTheme, getInitialTheme } from './components/ThemeToggle';
 import { HomePage } from './pages/HomePage';
 import { SpeakerPage } from './pages/SpeakerPage';
 import { ListenerPage } from './pages/ListenerPage';
+import { StagePage } from './pages/StagePage';
 
 export function App() {
   useEffect(() => {
@@ -17,6 +18,7 @@ export function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/speaker/:roomId" element={<SpeakerPage />} />
           <Route path="/room/:roomId" element={<ListenerPage />} />
+          <Route path="/stage/:roomId" element={<StagePage />} />
         </Routes>
       </BrowserRouter>
     </div>

@@ -175,6 +175,11 @@ body.oled-mode .app-bg {
   background: #000000;
 }
 
+body.stage-transparent,
+body.stage-transparent .app-bg {
+  background: transparent !important;
+}
+
 .container {
   max-width: 1120px;
   margin: 0 auto;
