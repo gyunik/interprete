@@ -139,8 +139,16 @@ export function SpeakerPage() {
   useEffect(() => {
     if (room) {
       roomStatusRef.current = room.status;
+      try {
+        localStorage.setItem(
+          `interprete_room_backup_${room.id}`,
+          JSON.stringify(room)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
     }
-  }, [room?.status]);
+  }, [room]);
 
   useEffect(() => {
     broadcastCameraRef.current = broadcastCamera;
@@ -153,10 +161,35 @@ export function SpeakerPage() {
           fetch(`/api/rooms/${normalizedId}`),
           fetch('/api/health'),
         ]);
-        if (!roomRes.ok) {
+
+        let roomData: { room: Room; stats?: RoomStats } | null = null;
+
+        if (roomRes.ok) {
+          roomData = await roomRes.json();
+        } else if (roomRes.status === 404) {
+          const rawBackup = localStorage.getItem(
+            `interprete_room_backup_${normalizedId}`
+          );
+          if (rawBackup) {
+            const parsedBackup = JSON.parse(rawBackup) as Room;
+            const restoreRes = await fetch(
+              `/api/rooms/${normalizedId}/restore`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ room: parsedBackup }),
+              }
+            );
+            if (restoreRes.ok) {
+              roomData = await restoreRes.json();
+            }
+          }
+        }
+
+        if (!roomData) {
           throw new Error('No se encontró la sala');
         }
-        const roomData = await roomRes.json();
+
         setRoom(roomData.room);
         roomStatusRef.current = roomData.room.status;
         setStats(roomData.stats || { listenerCount: 0, activeLanguages: [] });

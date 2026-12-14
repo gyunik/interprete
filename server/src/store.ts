@@ -80,6 +80,46 @@ class RoomStore {
     return this.rooms.get(id.toUpperCase());
   }
 
+  restoreRoom(snapshot: Partial<Room> & { id: string }): Room {
+    const id = snapshot.id.trim().toUpperCase();
+    const existing = this.rooms.get(id);
+    if (existing) {
+      return existing;
+    }
+
+    const restored: Room = {
+      id,
+      title: (snapshot.title || 'Charla en vivo').trim() || 'Charla en vivo',
+      speakerName: (snapshot.speakerName || 'Orador').trim() || 'Orador',
+      sourceLanguage: snapshot.sourceLanguage || 'es',
+      scheduledStart: snapshot.scheduledStart?.trim() || undefined,
+      status:
+        snapshot.status === 'live' || snapshot.status === 'ended'
+          ? snapshot.status
+          : 'waiting',
+      createdAt:
+        typeof snapshot.createdAt === 'number'
+          ? snapshot.createdAt
+          : Date.now(),
+      startedAt:
+        typeof snapshot.startedAt === 'number' ? snapshot.startedAt : undefined,
+      endedAt:
+        typeof snapshot.endedAt === 'number' ? snapshot.endedAt : undefined,
+      segments: Array.isArray(snapshot.segments) ? snapshot.segments : [],
+      summaries:
+        snapshot.summaries && typeof snapshot.summaries === 'object'
+          ? snapshot.summaries
+          : {},
+      unansweredQuestions: Array.isArray(snapshot.unansweredQuestions)
+        ? snapshot.unansweredQuestions
+        : [],
+    };
+
+    this.rooms.set(id, restored);
+    this.saveToDisk();
+    return restored;
+  }
+
   startRoom(roomId: string): Room | undefined {
     const room = this.getRoom(roomId);
     if (!room) return undefined;

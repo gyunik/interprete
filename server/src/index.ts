@@ -16,7 +16,7 @@ import {
   translateHistoryBatch,
   translateSegmentBatch,
 } from './gemini.js';
-import { SUPPORTED_LANGUAGES } from './types.js';
+import { Room, SUPPORTED_LANGUAGES } from './types.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const MAX_VIDEO_WATCHERS = Number(process.env.MAX_VIDEO_WATCHERS || 5);
@@ -104,6 +104,21 @@ app.get('/api/rooms/:id', (req, res) => {
     res.status(404).json({ error: 'Sala no encontrada' });
     return;
   }
+  res.json({ room, stats: getListenerStats(room.id) });
+});
+
+app.post('/api/rooms/:id/restore', (req, res) => {
+  const roomId = req.params.id.trim().toUpperCase();
+  if (!/^[A-Z0-9]{4,12}$/.test(roomId)) {
+    res.status(400).json({ error: 'Código de sala inválido' });
+    return;
+  }
+  const { room: snapshot } = req.body as { room?: Partial<Room> };
+  if (!snapshot || typeof snapshot !== 'object') {
+    res.status(400).json({ error: 'Datos de sala requeridos' });
+    return;
+  }
+  const room = roomStore.restoreRoom({ ...snapshot, id: roomId });
   res.json({ room, stats: getListenerStats(room.id) });
 });
 
