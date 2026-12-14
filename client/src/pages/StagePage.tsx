@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { Eye, EyeOff, Maximize2, Minimize2, Monitor } from 'lucide-react';
+import { Eye, EyeOff, Maximize2, Minimize2, Monitor, Video, VideoOff } from 'lucide-react';
 import { getSocket } from '../socket';
+import { RTC_CONFIG } from '../webrtc';
 import {
   getLanguageOption,
   Room,
@@ -55,7 +56,14 @@ export function StagePage() {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [interimText, setInterimText] = useState('');
 
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraLimitReached, setCameraLimitReached] = useState(false);
+  const [videoVisible, setVideoVisible] = useState(true);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const peerRef = useRef<RTCPeerConnection | null>(null);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -206,12 +214,81 @@ export function StagePage() {
       );
     };
 
+    const cleanupPeer = () => {
+      if (peerRef.current) {
+        peerRef.current.close();
+        peerRef.current = null;
+      }
+      setRemoteStream(null);
+    };
+
+    const onCameraStatus = (payload: {
+      active: boolean;
+      limitReached?: boolean;
+    }) => {
+      setCameraActive(Boolean(payload.active));
+      setCameraLimitReached(Boolean(payload.limitReached));
+      if (!payload.active || payload.limitReached) {
+        cleanupPeer();
+      }
+    };
+
+    const onWebRtcOffer = async (payload: {
+      from: string;
+      offer: RTCSessionDescriptionInit;
+    }) => {
+      cleanupPeer();
+      const pc = new RTCPeerConnection(RTC_CONFIG);
+      peerRef.current = pc;
+
+      pc.ontrack = (ev) => {
+        if (ev.streams && ev.streams[0]) {
+          setRemoteStream(ev.streams[0]);
+        }
+      };
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          socket.emit('webrtc-ice-candidate', {
+            to: payload.from,
+            candidate: ev.candidate,
+          });
+        }
+      };
+
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(payload.offer));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        socket.emit('webrtc-answer', { to: payload.from, answer });
+      } catch {
+        cleanupPeer();
+      }
+    };
+
+    const onWebRtcIce = async (payload: {
+      from: string;
+      candidate: RTCIceCandidateInit;
+    }) => {
+      if (!peerRef.current) return;
+      try {
+        await peerRef.current.addIceCandidate(
+          new RTCIceCandidate(payload.candidate)
+        );
+      } catch {
+        // ignore invalid candidate
+      }
+    };
+
     socket.on('talk-started', onTalkStarted);
     socket.on('interim-subtitle', onInterim);
     socket.on('segment-created', onSegmentCreated);
     socket.on('segment-translated', onSegmentTranslated);
     socket.on('talk-ended', onTalkEnded);
     socket.on('talk-reopened', onTalkReopened);
+    socket.on('camera-status', onCameraStatus);
+    socket.on('webrtc-offer', onWebRtcOffer);
+    socket.on('webrtc-ice-candidate', onWebRtcIce);
 
     return () => {
       socket.off('talk-started', onTalkStarted);
@@ -220,8 +297,18 @@ export function StagePage() {
       socket.off('segment-translated', onSegmentTranslated);
       socket.off('talk-ended', onTalkEnded);
       socket.off('talk-reopened', onTalkReopened);
+      socket.off('camera-status', onCameraStatus);
+      socket.off('webrtc-offer', onWebRtcOffer);
+      socket.off('webrtc-ice-candidate', onWebRtcIce);
+      cleanupPeer();
     };
   }, [normalizedId, Boolean(room), language]);
+
+  useEffect(() => {
+    if (cameraActive && videoVisible && remoteVideoRef.current && remoteStream) {
+      remoteVideoRef.current.srcObject = remoteStream;
+    }
+  }, [cameraActive, videoVisible, remoteStream]);
 
   async function handleLanguageChange(nextLang: string) {
     setLanguage(nextLang);
@@ -312,6 +399,13 @@ export function StagePage() {
 
   const isTranslated = language !== room.sourceLanguage;
   const activeFontSize = STAGE_SIZES[sizeIdx] ?? STAGE_SIZES[1];
+  const showingVideo =
+    cameraActive &&
+    videoVisible &&
+    !cameraLimitReached &&
+    Boolean(remoteStream) &&
+    theme !== 'chroma' &&
+    theme !== 'transparent';
 
   const bgStyle: Record<StageTheme, string> = {
     dark: '#000000',
@@ -320,12 +414,19 @@ export function StagePage() {
     transparent: 'transparent',
   };
 
-  const textColor = theme === 'light' ? '#0f172a' : '#ffffff';
-  const mutedColor =
-    theme === 'light' ? 'rgba(15, 23, 42, 0.55)' : 'rgba(255, 255, 255, 0.65)';
+  const textColor = showingVideo
+    ? '#ffffff'
+    : theme === 'light'
+    ? '#0f172a'
+    : '#ffffff';
+  const mutedColor = showingVideo
+    ? 'rgba(255, 255, 255, 0.72)'
+    : theme === 'light'
+    ? 'rgba(15, 23, 42, 0.55)'
+    : 'rgba(255, 255, 255, 0.65)';
   const textShadow =
-    theme === 'chroma' || theme === 'transparent'
-      ? '0 2px 10px rgba(0, 0, 0, 0.9), 0 0 3px rgba(0, 0, 0, 0.9)'
+    showingVideo || theme === 'chroma' || theme === 'transparent'
+      ? '0 2px 10px rgba(0, 0, 0, 0.92), 0 0 3px rgba(0, 0, 0, 0.92)'
       : 'none';
 
   return (
@@ -342,12 +443,44 @@ export function StagePage() {
         padding: 'clamp(16px, 3vw, 40px)',
         boxSizing: 'border-box',
         position: 'relative',
+        overflow: 'hidden',
       }}
     >
+      {showingVideo && (
+        <>
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            muted
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              zIndex: 0,
+            }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background:
+                'linear-gradient(to top, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.35) 45%, rgba(0,0,0,0.15) 100%)',
+              zIndex: 1,
+              pointerEvents: 'none',
+            }}
+          />
+        </>
+      )}
+
       {/* Top Minimalist Controls */}
       {!controlsHidden ? (
         <div
           style={{
+            position: 'relative',
+            zIndex: 2,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -432,6 +565,19 @@ export function StagePage() {
               <option value="transparent">Transparente (OBS)</option>
             </select>
 
+            {cameraActive && !cameraLimitReached && (
+              <button
+                type="button"
+                className={`btn btn-ghost ${videoVisible ? 'active' : ''}`}
+                onClick={() => setVideoVisible((v) => !v)}
+                title="Mostrar u ocultar cámara del orador"
+                style={{ fontSize: '0.82rem' }}
+              >
+                {videoVisible ? <Video size={15} /> : <VideoOff size={15} />}
+                {videoVisible ? 'Video' : 'Sin video'}
+              </button>
+            )}
+
             {isTranslated && (
               <button
                 type="button"
@@ -484,7 +630,7 @@ export function StagePage() {
           </div>
         </div>
       ) : (
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <div style={{ position: 'relative', zIndex: 2, display: 'flex', justifyContent: 'flex-end' }}>
           <button
             type="button"
             onClick={() => setControlsHidden(false)}
@@ -511,6 +657,8 @@ export function StagePage() {
       {/* Main Giant Subtitles Area */}
       <main
         style={{
+          position: 'relative',
+          zIndex: 2,
           flex: 1,
           display: 'flex',
           flexDirection: 'column',
