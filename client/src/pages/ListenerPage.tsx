@@ -21,6 +21,8 @@ import {
   Video,
   Eye,
   EyeOff,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { FlagIcon } from '../components/FlagIcon';
@@ -28,6 +30,7 @@ import { ThemeToggle } from '../components/ThemeToggle';
 import { getSocket } from '../socket';
 import { RTC_CONFIG } from '../webrtc';
 import { SimpleMarkdown } from '../components/SimpleMarkdown';
+import { isTtsSupported, LiveSpeechQueue } from '../tts';
 import {
   getLanguageOption,
   Room,
@@ -47,6 +50,7 @@ interface ChatMessage {
 }
 
 const FONT_SIZES = ['0.96rem', '1.12rem', '1.3rem', '1.52rem'];
+const TTS_RATES = [1.0, 1.2, 1.4];
 
 const QUICK_QUESTIONS = [
   '¿Cuál fue la idea principal de la charla?',
@@ -87,6 +91,16 @@ export function ListenerPage() {
   const wakeLockSupported =
     typeof navigator !== 'undefined' && 'wakeLock' in navigator;
 
+  const ttsSupported = isTtsSupported();
+  const [audioEnabled, setAudioEnabled] = useState(false);
+  const [audioSpeaking, setAudioSpeaking] = useState(false);
+  const [ttsRateIdx, setTtsRateIdx] = useState(() => {
+    const saved = Number(localStorage.getItem('interprete_tts_rate_idx'));
+    return Number.isFinite(saved) && saved >= 0 && saved < TTS_RATES.length
+      ? saved
+      : 1;
+  });
+
   const [activeTab, setActiveTab] = useState<Tab>('subtitles');
   const [interimText, setInterimText] = useState('');
 
@@ -109,6 +123,45 @@ export function ListenerPage() {
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
+
+  const speechQueueRef = useRef<LiveSpeechQueue | null>(null);
+  const audioEnabledRef = useRef(audioEnabled);
+  const languageRef = useRef(language);
+  const sourceLanguageRef = useRef(room?.sourceLanguage ?? 'es');
+  const pendingAudioSegIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const queue = new LiveSpeechQueue(setAudioSpeaking);
+    speechQueueRef.current = queue;
+    return () => {
+      queue.clear();
+      speechQueueRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    audioEnabledRef.current = audioEnabled;
+    if (!audioEnabled) {
+      pendingAudioSegIdsRef.current.clear();
+      speechQueueRef.current?.clear();
+    }
+  }, [audioEnabled]);
+
+  useEffect(() => {
+    languageRef.current = language;
+    pendingAudioSegIdsRef.current.clear();
+    speechQueueRef.current?.clear();
+  }, [language]);
+
+  useEffect(() => {
+    sourceLanguageRef.current = room?.sourceLanguage ?? 'es';
+  }, [room?.sourceLanguage]);
+
+  useEffect(() => {
+    const rate = TTS_RATES[ttsRateIdx] ?? 1.2;
+    speechQueueRef.current?.setRate(rate);
+    localStorage.setItem('interprete_tts_rate_idx', String(ttsRateIdx));
+  }, [ttsRateIdx]);
 
   useEffect(() => {
     if (oledMode) {
@@ -261,6 +314,17 @@ export function ListenerPage() {
         if (prev.segments.some((s) => s.id === seg.id)) return prev;
         return { ...prev, segments: [...prev.segments, seg] };
       });
+
+      if (audioEnabledRef.current) {
+        const targetLang = languageRef.current;
+        if (targetLang === sourceLanguageRef.current) {
+          speechQueueRef.current?.enqueue(seg.text, targetLang);
+        } else if (seg.translations[targetLang]) {
+          speechQueueRef.current?.enqueue(seg.translations[targetLang], targetLang);
+        } else {
+          pendingAudioSegIdsRef.current.add(seg.id);
+        }
+      }
     };
 
     const onSegmentTranslated = (payload: {
@@ -281,6 +345,15 @@ export function ListenerPage() {
           ),
         };
       });
+
+      if (audioEnabledRef.current) {
+        const targetLang = languageRef.current;
+        const translatedText = payload.translations[targetLang];
+        if (translatedText && pendingAudioSegIdsRef.current.has(payload.segmentId)) {
+          pendingAudioSegIdsRef.current.delete(payload.segmentId);
+          speechQueueRef.current?.enqueue(translatedText, targetLang);
+        }
+      }
     };
 
     const onTalkEnded = () => {
@@ -719,6 +792,43 @@ export function ListenerPage() {
             >
               <Smartphone size={14} /> {keepAwake ? 'Pantalla activa' : 'Mantener encendida'}
             </button>
+          )}
+
+          {ttsSupported && (
+            <>
+              <button
+                type="button"
+                className={`btn btn-ghost ${audioEnabled ? 'active' : ''}`}
+                onClick={() => {
+                  const next = !audioEnabled;
+                  if (next) {
+                    speechQueueRef.current?.unlock();
+                  }
+                  setAudioEnabled(next);
+                }}
+                title="Escuchar en vivo los subtítulos en tu idioma"
+              >
+                {audioEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                {audioEnabled
+                  ? audioSpeaking
+                    ? 'Hablando...'
+                    : 'Audio activo'
+                  : 'Escuchar audio'}
+              </button>
+
+              {audioEnabled && (
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() =>
+                    setTtsRateIdx((i) => (i + 1) % TTS_RATES.length)
+                  }
+                  title="Cambiar velocidad de lectura"
+                >
+                  {TTS_RATES[ttsRateIdx]}x
+                </button>
+              )}
+            </>
           )}
         </div>
       </header>
