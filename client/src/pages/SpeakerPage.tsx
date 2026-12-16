@@ -17,6 +17,7 @@ import {
   HelpCircle,
   ArrowLeft,
   Clock,
+  FileText,
   Loader2,
   VideoOff,
   Volume2,
@@ -25,6 +26,11 @@ import { BrandLogo } from '../components/BrandLogo';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { getSocket } from '../socket';
 import { RTC_CONFIG } from '../webrtc';
+import {
+  buildTranscriptMarkdown,
+  downloadMarkdownFile,
+  exportTalkAsPdf,
+} from '../exportTalk';
 import {
   getLanguageOption,
   Room,
@@ -954,30 +960,21 @@ export function SpeakerPage() {
 
   function handleDownloadTranscript() {
     if (!room) return;
-    const lines = [
-      `# ${room.title}`,
-      `Orador: ${room.speakerName}`,
-      `Idioma base: ${getLanguageOption(room.sourceLanguage).name}`,
-      `Código de sala: ${room.id}`,
-      '',
-      '## Transcripción',
-      ...room.segments.map((s) => `[${formatOffset(s.offsetMs)}] ${s.text}`),
-    ];
-    if (room.unansweredQuestions.length > 0) {
-      lines.push('', '## Preguntas pendientes de la audiencia');
-      room.unansweredQuestions.forEach((q, idx) => {
-        lines.push(`${idx + 1}. ${q.question}`);
-      });
-    }
-    const blob = new Blob([lines.join('\n')], {
-      type: 'text/markdown;charset=utf-8',
+    const content = buildTranscriptMarkdown({
+      room,
+      language: room.sourceLanguage,
+      summaryText: room.summaries?.[room.sourceLanguage],
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `interprete-${room.id.toLowerCase()}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadMarkdownFile(`interprete-${room.id.toLowerCase()}.md`, content);
+  }
+
+  function handleExportPdf() {
+    if (!room) return;
+    exportTalkAsPdf({
+      room,
+      language: room.sourceLanguage,
+      summaryText: room.summaries?.[room.sourceLanguage],
+    });
   }
 
   const shareUrl = `${selectedOrigin}/room/${normalizedId}`;
@@ -1076,14 +1073,24 @@ export function SpeakerPage() {
           </div>
 
           {room.segments.length > 0 && (
-            <button
-              className="btn btn-secondary"
-              style={{ padding: '7px 11px', fontSize: '0.82rem' }}
-              onClick={handleDownloadTranscript}
-              title="Descargar transcripción y preguntas"
-            >
-              <Download size={14} /> Exportar
-            </button>
+            <>
+              <button
+                className="btn btn-secondary"
+                style={{ padding: '7px 11px', fontSize: '0.82rem' }}
+                onClick={handleDownloadTranscript}
+                title="Descargar transcripción en Markdown (.md)"
+              >
+                <Download size={14} /> .md
+              </button>
+              <button
+                className="btn btn-secondary"
+                style={{ padding: '7px 11px', fontSize: '0.82rem' }}
+                onClick={handleExportPdf}
+                title="Exportar documento profesional en PDF"
+              >
+                <FileText size={14} /> PDF
+              </button>
+            </>
           )}
 
           {room.status === 'waiting' && (
@@ -1358,6 +1365,39 @@ export function SpeakerPage() {
                   Audio de prueba:
                 </span>
                 <audio controls autoPlay src={testAudioUrl} style={{ height: 30, flex: 1, minWidth: 0 }} />
+              </div>
+            )}
+
+            {room.status === 'ended' && room.hasAudio && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '6px 10px',
+                  borderRadius: 10,
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  flexShrink: 0,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                  Grabación:
+                </span>
+                <audio
+                  controls
+                  src={`/api/rooms/${room.id}/audio`}
+                  preload="metadata"
+                  style={{ height: 32, flex: 1, minWidth: 180 }}
+                />
+                <a
+                  href={`/api/rooms/${room.id}/audio?download=1`}
+                  className="btn btn-secondary"
+                  style={{ padding: '5px 10px', fontSize: '0.76rem', textDecoration: 'none' }}
+                >
+                  <Download size={13} /> Descargar audio
+                </a>
               </div>
             )}
 

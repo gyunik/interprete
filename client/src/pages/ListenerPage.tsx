@@ -32,6 +32,11 @@ import { RTC_CONFIG } from '../webrtc';
 import { SimpleMarkdown } from '../components/SimpleMarkdown';
 import { isTtsSupported, LiveSpeechQueue } from '../tts';
 import {
+  buildTranscriptMarkdown,
+  downloadMarkdownFile,
+  exportTalkAsPdf,
+} from '../exportTalk';
+import {
   getLanguageOption,
   Room,
   SUPPORTED_LANGUAGES,
@@ -587,13 +592,28 @@ export function ListenerPage() {
   function handleDownloadSummary() {
     if (!summaryText || !room) return;
     const content = `# Resumen: ${room.title}\nOrador: ${room.speakerName}\nIdioma: ${getLanguageOption(language).name}\n\n${summaryText}\n`;
-    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `resumen-${room.id.toLowerCase()}-${language}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadMarkdownFile(`resumen-${room.id.toLowerCase()}-${language}.md`, content);
+  }
+
+  function handleDownloadTranscript() {
+    if (!room || room.segments.length === 0) return;
+    const content = buildTranscriptMarkdown({
+      room,
+      language,
+      includeOriginal: showOriginal,
+      summaryText: summaryText || room.summaries?.[language],
+    });
+    downloadMarkdownFile(`transcripcion-${room.id.toLowerCase()}-${language}.md`, content);
+  }
+
+  function handleExportPdf() {
+    if (!room || room.segments.length === 0) return;
+    exportTalkAsPdf({
+      room,
+      language,
+      includeOriginal: showOriginal,
+      summaryText: summaryText || room.summaries?.[language],
+    });
   }
 
   async function submitQuestion(text: string) {
@@ -1035,10 +1055,19 @@ export function ListenerPage() {
                     </div>
                   </div>
                   {room.hasAudio && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-                        Audio de la charla (disponible 7 días · tocá un minuto abajo para saltar)
-                      </span>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                          Audio de la charla (7 días · tocá un minuto abajo para saltar)
+                        </span>
+                        <a
+                          href={`/api/rooms/${room.id}/audio?download=1`}
+                          className="btn btn-secondary"
+                          style={{ padding: '4px 9px', fontSize: '0.75rem', textDecoration: 'none' }}
+                        >
+                          <Download size={13} /> Descargar audio
+                        </a>
+                      </div>
                       <audio
                         ref={endedAudioRef}
                         controls
@@ -1048,6 +1077,27 @@ export function ListenerPage() {
                       />
                     </div>
                   )}
+                </div>
+              )}
+
+              {room.segments.length > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+                  <button
+                    className="btn btn-secondary"
+                    style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                    onClick={handleDownloadTranscript}
+                    title="Descargar transcripción en tu idioma (.md)"
+                  >
+                    <Download size={13} /> Transcripción .md
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                    onClick={handleExportPdf}
+                    title="Exportar transcripción y resumen en PDF"
+                  >
+                    <FileText size={13} /> Exportar PDF
+                  </button>
                 </div>
               )}
 

@@ -398,9 +398,11 @@ app.get('/api/rooms/:id/audio', async (req, res) => {
 
     const total = meta.contentLength;
     const contentType = room?.audioMimeType || meta.contentType || 'audio/webm';
+    const isDownload = req.query.download === '1' || req.query.download === 'true';
+    const ext = contentType.includes('mp4') ? 'mp4' : 'webm';
     const rangeHeader = req.headers.range;
 
-    if (rangeHeader) {
+    if (rangeHeader && !isDownload) {
       const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
       if (!match) {
         res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
@@ -448,6 +450,12 @@ app.get('/api/rooms/:id/audio', async (req, res) => {
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Length', String(total));
     res.setHeader('Content-Type', contentType);
+    if (isDownload) {
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="interprete-${roomId.toLowerCase()}.${ext}"`
+      );
+    }
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.on('close', () => object.stream.destroy());
     object.stream.on('error', () => res.destroy());

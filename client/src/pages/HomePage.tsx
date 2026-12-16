@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Mic,
@@ -8,6 +8,8 @@ import {
   ArrowRight,
   Subtitles,
   FileText,
+  Clock,
+  X,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -19,10 +21,70 @@ export function HomePage() {
   const [speakerName, setSpeakerName] = useState('');
   const [sourceLanguage, setSourceLanguage] = useState('es');
   const [scheduledStart, setScheduledStart] = useState('');
+  const [timePickerOpen, setTimePickerOpen] = useState(false);
+  const timePickerRef = useRef<HTMLDivElement | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
 
   const [joinCode, setJoinCode] = useState('');
+
+  useEffect(() => {
+    if (!timePickerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        timePickerRef.current &&
+        !timePickerRef.current.contains(e.target as Node)
+      ) {
+        setTimePickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTimePickerOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [timePickerOpen]);
+
+  const nowDate = new Date();
+  const defaultHour = String(nowDate.getHours()).padStart(2, '0');
+  const [selectedHour, selectedMinute] = scheduledStart
+    ? scheduledStart.split(':')
+    : [defaultHour, '00'];
+
+  const hourOptions = Array.from({ length: 24 }, (_, i) =>
+    String(i).padStart(2, '0')
+  );
+  const minuteOptions = [
+    '00',
+    '05',
+    '10',
+    '15',
+    '20',
+    '25',
+    '30',
+    '35',
+    '40',
+    '45',
+    '50',
+    '55',
+  ];
+
+  function applyQuickOffset(minutesToAdd: number) {
+    const target = new Date(Date.now() + minutesToAdd * 60_000);
+    const hh = String(target.getHours()).padStart(2, '0');
+    const roundedMin = Math.round(target.getMinutes() / 5) * 5;
+    if (roundedMin === 60) {
+      const nextH = String((target.getHours() + 1) % 24).padStart(2, '0');
+      setScheduledStart(`${nextH}:00`);
+    } else {
+      setScheduledStart(`${hh}:${String(roundedMin).padStart(2, '0')}`);
+    }
+    setTimePickerOpen(false);
+  }
 
   async function handleCreateRoom(e: FormEvent) {
     e.preventDefault();
@@ -136,24 +198,160 @@ export function HomePage() {
                 />
               </div>
 
-              <div>
+              <div ref={timePickerRef} style={{ position: 'relative' }}>
                 <label style={{ display: 'block', fontSize: 'clamp(0.76rem, min(1.1vw, 1.95vh), 0.94rem)', color: 'var(--text-muted)', marginBottom: 4 }}>
                   Inicio (opcional)
                 </label>
-                <input
+                <button
+                  type="button"
                   className="input"
-                  type="time"
-                  value={scheduledStart}
-                  onChange={(e) => setScheduledStart(e.target.value)}
-                  onClick={(e) => {
-                    try {
-                      e.currentTarget.showPicker?.();
-                    } catch {
-                      // Ignore browsers that block or do not support showPicker()
-                    }
+                  onClick={() => setTimePickerOpen((o) => !o)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    color: scheduledStart ? 'var(--text)' : 'var(--text-muted)',
                   }}
-                  style={{ cursor: 'pointer' }}
-                />
+                >
+                  <span>{scheduledStart ? `${scheduledStart} hs` : '--:--'}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    {scheduledStart && (
+                      <span
+                        role="button"
+                        aria-label="Limpiar hora"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setScheduledStart('');
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          padding: 2,
+                          borderRadius: 6,
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        <X size={14} />
+                      </span>
+                    )}
+                    <Clock size={16} color="var(--text-muted)" />
+                  </span>
+                </button>
+
+                {timePickerOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      right: 0,
+                      zIndex: 50,
+                      width: 240,
+                      background: 'var(--surface)',
+                      border: '1px solid var(--border-strong)',
+                      borderRadius: 12,
+                      padding: 12,
+                      boxShadow: '0 14px 34px rgba(0, 0, 0, 0.45)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div>
+                        <span style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 4 }}>
+                          Hora
+                        </span>
+                        <select
+                          className="select"
+                          value={selectedHour}
+                          onChange={(e) =>
+                            setScheduledStart(`${e.target.value}:${selectedMinute}`)
+                          }
+                        >
+                          {hourOptions.map((h) => (
+                            <option key={h} value={h}>
+                              {h} hs
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <span style={{ display: 'block', fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 4 }}>
+                          Minutos
+                        </span>
+                        <select
+                          className="select"
+                          value={selectedMinute}
+                          onChange={(e) =>
+                            setScheduledStart(`${selectedHour}:${e.target.value}`)
+                          }
+                        >
+                          {minuteOptions.map((m) => (
+                            <option key={m} value={m}>
+                              :{m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '4px 8px', fontSize: '0.74rem' }}
+                        onClick={() => applyQuickOffset(0)}
+                      >
+                        Ahora
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '4px 8px', fontSize: '0.74rem' }}
+                        onClick={() => applyQuickOffset(15)}
+                      >
+                        +15 min
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '4px 8px', fontSize: '0.74rem' }}
+                        onClick={() => applyQuickOffset(30)}
+                      >
+                        +30 min
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        style={{ padding: '5px 8px', fontSize: '0.76rem' }}
+                        onClick={() => {
+                          setScheduledStart('');
+                          setTimePickerOpen(false);
+                        }}
+                      >
+                        Limpiar
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ padding: '5px 12px', fontSize: '0.78rem' }}
+                        onClick={() => {
+                          if (!scheduledStart) {
+                            setScheduledStart(`${selectedHour}:${selectedMinute}`);
+                          }
+                          setTimePickerOpen(false);
+                        }}
+                      >
+                        Listo
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
