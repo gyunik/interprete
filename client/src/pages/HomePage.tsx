@@ -145,6 +145,14 @@ export function HomePage() {
                   type="time"
                   value={scheduledStart}
                   onChange={(e) => setScheduledStart(e.target.value)}
+                  onClick={(e) => {
+                    try {
+                      e.currentTarget.showPicker?.();
+                    } catch {
+                      // Ignore browsers that block or do not support showPicker()
+                    }
+                  }}
+                  style={{ cursor: 'pointer' }}
                 />
               </div>
             </div>

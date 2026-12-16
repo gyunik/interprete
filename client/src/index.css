@@ -1,6 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
 
 :root {
+  color-scheme: dark;
   --bg: #070a12;
   --surface: #101624;
   --surface-2: #172033;
@@ -25,6 +26,7 @@ body.oled-mode {
 }
 
 body.light-mode {
+  color-scheme: light;
   --bg: #dfe6f0;
   --surface: #edf1f7;
   --surface-2: #e2e8f2;
