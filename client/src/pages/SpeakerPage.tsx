@@ -109,6 +109,7 @@ export function SpeakerPage() {
   const [localPreviewInterim, setLocalPreviewInterim] = useState('');
   const [recordingTestAudio, setRecordingTestAudio] = useState(false);
   const [testAudioUrl, setTestAudioUrl] = useState<string | null>(null);
+  const [recordingAudio, setRecordingAudio] = useState(false);
   const [manualText, setManualText] = useState('');
 
   // Independent camera controls: local preview vs public WebRTC broadcast
@@ -131,6 +132,11 @@ export function SpeakerPage() {
   const testStreamRef = useRef<MediaStream | null>(null);
   const testTimerRef = useRef<number | null>(null);
   const testAudioUrlRef = useRef<string | null>(null);
+  const talkRecorderRef = useRef<MediaRecorder | null>(null);
+  const talkStreamRef = useRef<MediaStream | null>(null);
+  const talkMimeTypeRef = useRef<string>('audio/webm');
+  const chunkUploadQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const recorderStopPromiseRef = useRef<Promise<void> | null>(null);
 
   const speechSupported = getSpeechRecognitionCtor() !== null;
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -595,10 +601,160 @@ export function SpeakerPage() {
     }
   }
 
+  function pickSupportedAudioMimeType(): string {
+    if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) {
+      return '';
+    }
+    const candidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/mp4',
+    ];
+    return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
+  }
+
+  function enqueueAudioChunkUpload(blob: Blob, mimeType: string) {
+    chunkUploadQueueRef.current = chunkUploadQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        await fetch(`/api/rooms/${normalizedId}/audio-chunk`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Audio-Mime-Type': mimeType,
+          },
+          body: blob,
+        });
+      });
+  }
+
+  async function startTalkRecording() {
+    if (
+      isMobileDevice ||
+      typeof MediaRecorder === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      return;
+    }
+
+    const existing = talkRecorderRef.current;
+    if (existing) {
+      if (existing.state === 'paused') {
+        existing.resume();
+        setRecordingAudio(true);
+      }
+      return;
+    }
+
+    try {
+      const sourceTrack = audioStreamRef.current?.getAudioTracks()[0];
+      const stream = sourceTrack
+        ? new MediaStream([sourceTrack.clone()])
+        : await navigator.mediaDevices.getUserMedia({ audio: true });
+
+      if (roomStatusRef.current !== 'live') {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      talkStreamRef.current = stream;
+      const preferredMime = pickSupportedAudioMimeType();
+      const recorder = new MediaRecorder(
+        stream,
+        preferredMime
+          ? { mimeType: preferredMime, audioBitsPerSecond: 48000 }
+          : { audioBitsPerSecond: 48000 }
+      );
+      const resolvedMime = (recorder.mimeType || preferredMime || 'audio/webm')
+        .split(';')[0]
+        .trim();
+      talkMimeTypeRef.current = resolvedMime;
+      talkRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) {
+          enqueueAudioChunkUpload(ev.data, resolvedMime);
+        }
+      };
+
+      recorderStopPromiseRef.current = new Promise<void>((resolve) => {
+        recorder.onstop = async () => {
+          talkStreamRef.current?.getTracks().forEach((t) => t.stop());
+          talkStreamRef.current = null;
+          talkRecorderRef.current = null;
+          setRecordingAudio(false);
+          try {
+            await chunkUploadQueueRef.current;
+          } finally {
+            resolve();
+          }
+        };
+      });
+
+      recorder.start(5000);
+      setRecordingAudio(true);
+    } catch (err) {
+      console.warn('No se pudo iniciar grabación de audio de la charla:', err);
+    }
+  }
+
+  function pauseTalkRecording() {
+    const recorder = talkRecorderRef.current;
+    if (recorder && recorder.state === 'recording') {
+      recorder.pause();
+      setRecordingAudio(false);
+    }
+  }
+
+  async function stopAndFinalizeTalkRecording() {
+    const recorder = talkRecorderRef.current;
+    const stopPromise = recorderStopPromiseRef.current;
+
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    }
+    if (stopPromise) {
+      await stopPromise.catch(() => {});
+      recorderStopPromiseRef.current = null;
+    }
+
+    try {
+      const res = await fetch(`/api/rooms/${normalizedId}/audio-finalize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mimeType: talkMimeTypeRef.current }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          hasAudio?: boolean;
+          audioMimeType?: string;
+        };
+        if (data.hasAudio) {
+          setRoom((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  hasAudio: true,
+                  audioMimeType: data.audioMimeType ?? prev.audioMimeType,
+                }
+              : prev
+          );
+        }
+      }
+    } catch {
+      // Ignore network finalize error; server also has fallback timer
+    }
+  }
+
   useEffect(() => {
     return () => {
       shouldKeepListeningRef.current = false;
       recognitionRef.current?.stop();
+      if (talkRecorderRef.current && talkRecorderRef.current.state !== 'inactive') {
+        talkRecorderRef.current.stop();
+      }
+      talkStreamRef.current?.getTracks().forEach((t) => t.stop());
+      talkStreamRef.current = null;
       stopAudioMeter();
       clearTestAudio();
       peerConnectionsRef.current.forEach((pc) => pc.close());
@@ -634,6 +790,9 @@ export function SpeakerPage() {
     if (!isMobileDevice) {
       await startAudioMeter();
       if (!shouldKeepListeningRef.current) return;
+      if (roomStatusRef.current === 'live') {
+        void startTalkRecording();
+      }
     }
 
     const recognition = new Ctor();
@@ -731,6 +890,9 @@ export function SpeakerPage() {
   function stopListening() {
     shouldKeepListeningRef.current = false;
     recognitionRef.current?.stop();
+    if (roomStatusRef.current === 'live') {
+      pauseTalkRecording();
+    }
     stopAudioMeter();
     setMicState('off');
     setInterimText('');
@@ -754,6 +916,9 @@ export function SpeakerPage() {
           }
         : prev
     );
+    if (shouldKeepListeningRef.current || audioStreamRef.current) {
+      void startTalkRecording();
+    }
   }
 
   function handleEndTalk() {
@@ -766,6 +931,7 @@ export function SpeakerPage() {
     setRoom((prev) =>
       prev ? { ...prev, status: 'ended', endedAt: Date.now() } : prev
     );
+    void stopAndFinalizeTalkRecording();
   }
 
   function handleReopenTalk() {
@@ -774,6 +940,9 @@ export function SpeakerPage() {
     setRoom((prev) =>
       prev ? { ...prev, status: 'live', endedAt: undefined } : prev
     );
+    if (shouldKeepListeningRef.current || audioStreamRef.current) {
+      void startTalkRecording();
+    }
   }
 
   function handleManualSubmit(e: FormEvent) {
@@ -866,6 +1035,18 @@ export function SpeakerPage() {
             {room.status === 'live' && (
               <span className="badge badge-live">
                 <span className="pulse-dot" /> EN VIVO
+              </span>
+            )}
+            {room.status === 'live' && recordingAudio && (
+              <span
+                className="badge"
+                style={{
+                  background: 'rgba(239, 68, 68, 0.14)',
+                  color: '#fca5a5',
+                  border: '1px solid rgba(239, 68, 68, 0.3)',
+                }}
+              >
+                REC
               </span>
             )}
             {room.status === 'ended' && (

@@ -6,3 +6,8 @@ server/data
 *.log
 .DS_Store
 .env*
+
+# Obsidian (ignorar estado de ventana/caché local, mantener notas)
+Interprete/.obsidian/workspace.json
+Interprete/.obsidian/workspace-mobile.json
+Interprete/.obsidian/cache

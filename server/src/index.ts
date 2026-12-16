@@ -16,10 +16,18 @@ import {
   translateHistoryBatch,
   translateSegmentBatch,
 } from './gemini.js';
+import {
+  getRecordingStreamFromR2,
+  headRecordingFromR2,
+  isR2Configured,
+  testR2Connection,
+  uploadRecordingToR2,
+} from './r2Storage.js';
 import { Room, SUPPORTED_LANGUAGES } from './types.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const MAX_VIDEO_WATCHERS = Number(process.env.MAX_VIDEO_WATCHERS || 5);
+const AUDIO_TMP_DIR = path.join(os.tmpdir(), 'interprete-audio');
 
 const app = express();
 app.use(cors());
@@ -36,6 +44,64 @@ const io = new Server(server, {
 const roomListeners = new Map<string, Map<string, string>>();
 const roomSpeakers = new Map<string, { socketId: string; cameraActive: boolean }>();
 const roomVideoWatchers = new Map<string, Set<string>>();
+const audioWriteQueues = new Map<string, Promise<unknown>>();
+const audioMimeTypes = new Map<string, string>();
+const audioFallbackTimers = new Map<string, NodeJS.Timeout>();
+
+function getTempAudioPath(roomId: string): string {
+  return path.join(AUDIO_TMP_DIR, `${roomId.toUpperCase()}.bin`);
+}
+
+function enqueueAudioTask<T>(roomId: string, task: () => Promise<T>): Promise<T> {
+  const key = roomId.toUpperCase();
+  const prev = audioWriteQueues.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(task);
+  audioWriteQueues.set(key, next);
+  return next;
+}
+
+async function finalizeRoomAudio(
+  roomId: string,
+  explicitMimeType?: string
+): Promise<{ hasAudio: boolean; audioMimeType?: string }> {
+  const key = roomId.toUpperCase();
+  const timer = audioFallbackTimers.get(key);
+  if (timer) {
+    clearTimeout(timer);
+    audioFallbackTimers.delete(key);
+  }
+
+  const tmpPath = getTempAudioPath(key);
+  if (!fs.existsSync(tmpPath)) {
+    const existing = roomStore.getRoom(key);
+    return {
+      hasAudio: Boolean(existing?.hasAudio),
+      audioMimeType: existing?.audioMimeType,
+    };
+  }
+
+  const mimeType = explicitMimeType || audioMimeTypes.get(key) || 'audio/webm';
+  try {
+    const stat = await fs.promises.stat(tmpPath);
+    if (stat.size === 0 || !isR2Configured()) {
+      await fs.promises.unlink(tmpPath).catch(() => {});
+      audioMimeTypes.delete(key);
+      return { hasAudio: false };
+    }
+
+    await uploadRecordingToR2(key, tmpPath, mimeType);
+    roomStore.setRoomAudio(key, true, mimeType);
+    await roomStore.flushRoomToR2(key);
+    io.to(key).emit('talk-audio-ready', {
+      hasAudio: true,
+      audioMimeType: mimeType,
+    });
+    return { hasAudio: true, audioMimeType: mimeType };
+  } finally {
+    await fs.promises.unlink(tmpPath).catch(() => {});
+    audioMimeTypes.delete(key);
+  }
+}
 
 function getListenerStats(roomId: string) {
   const listeners = roomListeners.get(roomId);
@@ -71,6 +137,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     geminiConfigured: isGeminiConfigured(),
+    r2Configured: isR2Configured(),
     languages: SUPPORTED_LANGUAGES,
     lanIps,
     lanOrigins: lanIps.map((ip) => `http://${ip}:5173`),
@@ -79,6 +146,11 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/gemini-check', async (_req, res) => {
   const result = await testGeminiKey();
+  res.status(result.ok ? 200 : 500).json(result);
+});
+
+app.get('/api/r2-check', async (_req, res) => {
+  const result = await testR2Connection();
   res.status(result.ok ? 200 : 500).json(result);
 });
 
@@ -98,8 +170,8 @@ app.post('/api/rooms', (req, res) => {
   res.status(201).json({ room });
 });
 
-app.get('/api/rooms/:id', (req, res) => {
-  const room = roomStore.getRoom(req.params.id);
+app.get('/api/rooms/:id', async (req, res) => {
+  const room = await roomStore.getRoomOrLoadFromR2(req.params.id);
   if (!room) {
     res.status(404).json({ error: 'Sala no encontrada' });
     return;
@@ -123,7 +195,7 @@ app.post('/api/rooms/:id/restore', (req, res) => {
 });
 
 app.post('/api/rooms/:id/translate-history', async (req, res) => {
-  const room = roomStore.getRoom(req.params.id);
+  const room = await roomStore.getRoomOrLoadFromR2(req.params.id);
   if (!room) {
     res.status(404).json({ error: 'Sala no encontrada' });
     return;
@@ -156,7 +228,7 @@ app.post('/api/rooms/:id/translate-history', async (req, res) => {
 });
 
 app.post('/api/rooms/:id/summary', async (req, res) => {
-  const room = roomStore.getRoom(req.params.id);
+  const room = await roomStore.getRoomOrLoadFromR2(req.params.id);
   if (!room) {
     res.status(404).json({ error: 'Sala no encontrada' });
     return;
@@ -184,7 +256,7 @@ app.post('/api/rooms/:id/summary', async (req, res) => {
 });
 
 app.post('/api/rooms/:id/ask', async (req, res) => {
-  const room = roomStore.getRoom(req.params.id);
+  const room = await roomStore.getRoomOrLoadFromR2(req.params.id);
   if (!room) {
     res.status(404).json({ error: 'Sala no encontrada' });
     return;
@@ -215,7 +287,7 @@ app.post('/api/rooms/:id/ask', async (req, res) => {
   }
 });
 
-app.post('/api/rooms/:id/unanswered', (req, res) => {
+app.post('/api/rooms/:id/unanswered', async (req, res) => {
   const { question, language } = req.body as {
     question?: string;
     language?: string;
@@ -224,6 +296,7 @@ app.post('/api/rooms/:id/unanswered', (req, res) => {
     res.status(400).json({ error: 'Pregunta vacía' });
     return;
   }
+  await roomStore.getRoomOrLoadFromR2(req.params.id);
   const saved = roomStore.addUnansweredQuestion(
     req.params.id,
     question,
@@ -237,19 +310,167 @@ app.post('/api/rooms/:id/unanswered', (req, res) => {
   res.status(201).json({ item: saved });
 });
 
+app.post(
+  '/api/rooms/:id/audio-chunk',
+  express.raw({ type: '*/*', limit: '10mb' }),
+  async (req, res) => {
+    const roomId = req.params.id.trim().toUpperCase();
+    const room = await roomStore.getRoomOrLoadFromR2(roomId);
+    if (!room) {
+      res.status(404).json({ error: 'Sala no encontrada' });
+      return;
+    }
+
+    const inGraceWindow =
+      room.status === 'ended' &&
+      typeof room.endedAt === 'number' &&
+      Date.now() - room.endedAt < 15_000;
+    if (room.status !== 'live' && !inGraceWindow) {
+      res.status(409).json({ error: 'La sala no está grabando en vivo' });
+      return;
+    }
+
+    if (!isR2Configured()) {
+      res.status(202).json({ ok: true, skipped: true });
+      return;
+    }
+
+    const chunk = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (chunk.length === 0) {
+      res.status(204).end();
+      return;
+    }
+
+    const headerMime = req.headers['x-audio-mime-type'];
+    if (typeof headerMime === 'string' && headerMime.trim()) {
+      audioMimeTypes.set(roomId, headerMime.split(';')[0].trim());
+    }
+
+    try {
+      await enqueueAudioTask(roomId, async () => {
+        await fs.promises.mkdir(AUDIO_TMP_DIR, { recursive: true });
+        await fs.promises.appendFile(getTempAudioPath(roomId), chunk);
+      });
+      res.status(204).end();
+    } catch (err) {
+      console.error('Error appending audio chunk:', err);
+      res.status(500).json({ error: 'Error guardando bloque de audio' });
+    }
+  }
+);
+
+app.post('/api/rooms/:id/audio-finalize', async (req, res) => {
+  const roomId = req.params.id.trim().toUpperCase();
+  const room = await roomStore.getRoomOrLoadFromR2(roomId);
+  if (!room) {
+    res.status(404).json({ error: 'Sala no encontrada' });
+    return;
+  }
+
+  const { mimeType } = (req.body || {}) as { mimeType?: string };
+  const cleanMime = mimeType ? mimeType.split(';')[0].trim() : undefined;
+
+  try {
+    const result = await enqueueAudioTask(roomId, () =>
+      finalizeRoomAudio(roomId, cleanMime)
+    );
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error('Error finalizing room audio:', err);
+    res.status(500).json({ error: 'Error subiendo audio a R2' });
+  }
+});
+
+app.get('/api/rooms/:id/audio', async (req, res) => {
+  const roomId = req.params.id.trim().toUpperCase();
+  if (!isR2Configured()) {
+    res.status(404).json({ error: 'Audio no disponible' });
+    return;
+  }
+
+  try {
+    const room = await roomStore.getRoomOrLoadFromR2(roomId);
+    const meta = await headRecordingFromR2(roomId);
+    if (!meta || meta.contentLength <= 0) {
+      res.status(404).json({ error: 'Grabación no encontrada' });
+      return;
+    }
+
+    const total = meta.contentLength;
+    const contentType = room?.audioMimeType || meta.contentType || 'audio/webm';
+    const rangeHeader = req.headers.range;
+
+    if (rangeHeader) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+      if (!match) {
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+
+      const start = match[1] ? Number(match[1]) : 0;
+      const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+      if (
+        Number.isNaN(start) ||
+        Number.isNaN(end) ||
+        start < 0 ||
+        start >= total ||
+        start > end
+      ) {
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+
+      const object = await getRecordingStreamFromR2(roomId, { start, end });
+      if (!object) {
+        res.status(404).json({ error: 'Grabación no encontrada' });
+        return;
+      }
+
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Length', String(end - start + 1));
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.on('close', () => object.stream.destroy());
+      object.stream.on('error', () => res.destroy());
+      object.stream.pipe(res);
+      return;
+    }
+
+    const object = await getRecordingStreamFromR2(roomId);
+    if (!object) {
+      res.status(404).json({ error: 'Grabación no encontrada' });
+      return;
+    }
+
+    res.status(200);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Length', String(total));
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.on('close', () => object.stream.destroy());
+    object.stream.on('error', () => res.destroy());
+    object.stream.pipe(res);
+  } catch (err) {
+    console.error('Error streaming room audio:', err);
+    res.status(500).json({ error: 'Error al reproducir el audio' });
+  }
+});
+
 io.on('connection', (socket) => {
   let joinedRoomId: string | null = null;
   let joinedRole: 'speaker' | 'listener' | null = null;
 
   socket.on(
     'join-room',
-    (payload: {
+    async (payload: {
       roomId: string;
       role: 'speaker' | 'listener';
       language?: string;
     }) => {
       const roomId = payload.roomId.toUpperCase();
-      const room = roomStore.getRoom(roomId);
+      const room = await roomStore.getRoomOrLoadFromR2(roomId);
       if (!room) {
         socket.emit('room-error', { message: 'Sala no encontrada' });
         return;
@@ -462,6 +683,17 @@ io.on('connection', (socket) => {
         });
       }
       io.to(roomId).emit('talk-ended', { endedAt: room.endedAt });
+
+      // Fallback finalization if speaker tab disconnects before /audio-finalize arrives
+      if (!audioFallbackTimers.has(roomId)) {
+        const timer = setTimeout(() => {
+          audioFallbackTimers.delete(roomId);
+          enqueueAudioTask(roomId, () => finalizeRoomAudio(roomId)).catch((err) => {
+            console.error('Fallback audio finalize error:', err);
+          });
+        }, 8000);
+        audioFallbackTimers.set(roomId, timer);
+      }
     }
   });
 

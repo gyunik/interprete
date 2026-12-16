@@ -1,5 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  isR2Configured,
+  loadRoomSnapshotFromR2,
+  saveRoomSnapshotToR2,
+} from './r2Storage.js';
 import { Room, TranscriptSegment, UnansweredQuestion } from './types.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -17,9 +22,48 @@ function generateRoomId(): string {
 
 class RoomStore {
   private rooms = new Map<string, Room>();
+  private r2SyncTimers = new Map<string, NodeJS.Timeout>();
 
   constructor() {
     this.loadFromDisk();
+  }
+
+  private scheduleR2Sync(room: Room, immediate = false): void {
+    if (!isR2Configured()) return;
+    const existingTimer = this.r2SyncTimers.get(room.id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.r2SyncTimers.delete(room.id);
+    }
+
+    const run = () => {
+      saveRoomSnapshotToR2(room).catch((err) => {
+        console.error(`Error syncing room ${room.id} to R2:`, err);
+      });
+    };
+
+    if (immediate) {
+      run();
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      this.r2SyncTimers.delete(room.id);
+      run();
+    }, 1500);
+    this.r2SyncTimers.set(room.id, timer);
+  }
+
+  async flushRoomToR2(roomId: string): Promise<void> {
+    if (!isR2Configured()) return;
+    const room = this.getRoom(roomId);
+    if (!room) return;
+    const existingTimer = this.r2SyncTimers.get(room.id);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      this.r2SyncTimers.delete(room.id);
+    }
+    await saveRoomSnapshotToR2(room);
   }
 
   private loadFromDisk(): void {
@@ -73,11 +117,22 @@ class RoomStore {
 
     this.rooms.set(id, room);
     this.saveToDisk();
+    this.scheduleR2Sync(room, true);
     return room;
   }
 
   getRoom(id: string): Room | undefined {
     return this.rooms.get(id.toUpperCase());
+  }
+
+  async getRoomOrLoadFromR2(id: string): Promise<Room | undefined> {
+    const normalized = id.trim().toUpperCase();
+    const local = this.rooms.get(normalized);
+    if (local) return local;
+
+    const fromR2 = await loadRoomSnapshotFromR2(normalized);
+    if (!fromR2) return undefined;
+    return this.restoreRoom(fromR2);
   }
 
   restoreRoom(snapshot: Partial<Room> & { id: string }): Room {
@@ -113,10 +168,16 @@ class RoomStore {
       unansweredQuestions: Array.isArray(snapshot.unansweredQuestions)
         ? snapshot.unansweredQuestions
         : [],
+      hasAudio: Boolean(snapshot.hasAudio),
+      audioMimeType:
+        typeof snapshot.audioMimeType === 'string'
+          ? snapshot.audioMimeType
+          : undefined,
     };
 
     this.rooms.set(id, restored);
     this.saveToDisk();
+    this.scheduleR2Sync(restored, true);
     return restored;
   }
 
@@ -129,6 +190,7 @@ class RoomStore {
     }
     room.endedAt = undefined;
     this.saveToDisk();
+    this.scheduleR2Sync(room, true);
     return room;
   }
 
@@ -150,6 +212,7 @@ class RoomStore {
 
     room.segments.push(segment);
     this.saveToDisk();
+    this.scheduleR2Sync(room, false);
     return segment;
   }
 
@@ -165,6 +228,7 @@ class RoomStore {
 
     Object.assign(segment.translations, translations);
     this.saveToDisk();
+    this.scheduleR2Sync(room, false);
   }
 
   saveSummary(roomId: string, language: string, summary: string): void {
@@ -172,6 +236,23 @@ class RoomStore {
     if (!room) return;
     room.summaries[language] = summary;
     this.saveToDisk();
+    this.scheduleR2Sync(room, true);
+  }
+
+  setRoomAudio(
+    roomId: string,
+    hasAudio: boolean,
+    audioMimeType?: string
+  ): Room | undefined {
+    const room = this.getRoom(roomId);
+    if (!room) return undefined;
+    room.hasAudio = hasAudio;
+    if (audioMimeType) {
+      room.audioMimeType = audioMimeType;
+    }
+    this.saveToDisk();
+    this.scheduleR2Sync(room, true);
+    return room;
   }
 
   endRoom(roomId: string): Room | undefined {
@@ -180,6 +261,7 @@ class RoomStore {
     room.status = 'ended';
     room.endedAt = Date.now();
     this.saveToDisk();
+    this.scheduleR2Sync(room, true);
     return room;
   }
 
@@ -192,6 +274,7 @@ class RoomStore {
     }
     room.endedAt = undefined;
     this.saveToDisk();
+    this.scheduleR2Sync(room, true);
     return room;
   }
 
@@ -210,6 +293,7 @@ class RoomStore {
     };
     room.unansweredQuestions.push(item);
     this.saveToDisk();
+    this.scheduleR2Sync(room, true);
     return item;
   }
 }

@@ -123,6 +123,7 @@ export function ListenerPage() {
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
+  const endedAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const speechQueueRef = useRef<LiveSpeechQueue | null>(null);
   const audioEnabledRef = useRef(audioEnabled);
@@ -369,6 +370,21 @@ export function ListenerPage() {
       );
     };
 
+    const onTalkAudioReady = (payload: {
+      hasAudio?: boolean;
+      audioMimeType?: string;
+    }) => {
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              hasAudio: Boolean(payload.hasAudio),
+              audioMimeType: payload.audioMimeType ?? prev.audioMimeType,
+            }
+          : prev
+      );
+    };
+
     const cleanupPeer = () => {
       if (peerRef.current) {
         peerRef.current.close();
@@ -439,6 +455,7 @@ export function ListenerPage() {
     socket.on('segment-translated', onSegmentTranslated);
     socket.on('talk-ended', onTalkEnded);
     socket.on('talk-reopened', onTalkReopened);
+    socket.on('talk-audio-ready', onTalkAudioReady);
     socket.on('camera-status', onCameraStatus);
     socket.on('webrtc-offer', onWebRtcOffer);
     socket.on('webrtc-ice-candidate', onWebRtcIce);
@@ -450,6 +467,7 @@ export function ListenerPage() {
       socket.off('segment-translated', onSegmentTranslated);
       socket.off('talk-ended', onTalkEnded);
       socket.off('talk-reopened', onTalkReopened);
+      socket.off('talk-audio-ready', onTalkAudioReady);
       socket.off('camera-status', onCameraStatus);
       socket.off('webrtc-offer', onWebRtcOffer);
       socket.off('webrtc-ice-candidate', onWebRtcIce);
@@ -978,36 +996,58 @@ export function ListenerPage() {
                     background: 'rgba(99, 102, 241, 0.14)',
                     border: '1px solid rgba(99, 102, 241, 0.35)',
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
+                    flexDirection: 'column',
                     gap: 10,
-                    flexWrap: 'wrap',
                   }}
                 >
-                  <span style={{ fontSize: '0.85rem' }}>
-                    La charla finalizó. Ya podés ver el resumen o preguntar lo que quedó pendiente.
-                  </span>
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      className="btn btn-primary"
-                      style={{ padding: '6px 11px', fontSize: '0.8rem' }}
-                      onClick={() => {
-                        setActiveTab('summary');
-                        if (!summaryText && room.segments.length > 0) {
-                          handleGenerateSummary(false);
-                        }
-                      }}
-                    >
-                      Ver resumen
-                    </button>
-                    <button
-                      className="btn btn-secondary"
-                      style={{ padding: '6px 11px', fontSize: '0.8rem' }}
-                      onClick={() => setActiveTab('qa')}
-                    >
-                      Hacer pregunta
-                    </button>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.85rem' }}>
+                      La charla finalizó. Ya podés ver el resumen o preguntar lo que quedó pendiente.
+                    </span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        className="btn btn-primary"
+                        style={{ padding: '6px 11px', fontSize: '0.8rem' }}
+                        onClick={() => {
+                          setActiveTab('summary');
+                          if (!summaryText && room.segments.length > 0) {
+                            handleGenerateSummary(false);
+                          }
+                        }}
+                      >
+                        Ver resumen
+                      </button>
+                      <button
+                        className="btn btn-secondary"
+                        style={{ padding: '6px 11px', fontSize: '0.8rem' }}
+                        onClick={() => setActiveTab('qa')}
+                      >
+                        Hacer pregunta
+                      </button>
+                    </div>
                   </div>
+                  {room.hasAudio && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                        Audio de la charla (disponible 7 días · tocá un minuto abajo para saltar)
+                      </span>
+                      <audio
+                        ref={endedAudioRef}
+                        controls
+                        src={`/api/rooms/${room.id}/audio`}
+                        preload="metadata"
+                        style={{ width: '100%', height: 38 }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1030,7 +1070,31 @@ export function ListenerPage() {
                       className={`subtitle-item ${isLatest ? 'featured' : 'history'}`}
                     >
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 4 }}>
-                        {formatOffset(seg.offsetMs)}
+                        {room.status === 'ended' && room.hasAudio ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const el = endedAudioRef.current;
+                              if (!el) return;
+                              el.currentTime = Math.max(0, seg.offsetMs / 1000);
+                              el.play().catch(() => {});
+                            }}
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              padding: 0,
+                              color: '#a5b4fc',
+                              cursor: 'pointer',
+                              fontSize: 'inherit',
+                              fontWeight: 600,
+                            }}
+                            title="Reproducir audio desde este momento"
+                          >
+                            ▶ {formatOffset(seg.offsetMs)}
+                          </button>
+                        ) : (
+                          formatOffset(seg.offsetMs)
+                        )}
                       </div>
                       <div
                         style={{

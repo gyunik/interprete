@@ -28,6 +28,8 @@ export interface Room {
   segments: TranscriptSegment[];
   summaries: Record<string, string>;
   unansweredQuestions: UnansweredQuestion[];
+  hasAudio?: boolean;
+  audioMimeType?: string;
 }
 
 export interface LanguageOption {
