@@ -31,10 +31,17 @@ export function formatTranscriptForPrompt(room: Room): string {
     .join('\n');
 }
 
+function formatGlossaryBlock(glossary?: string): string {
+  const cleaned = glossary?.trim();
+  if (!cleaned) return '';
+  return `\nImportant glossary / proper nouns / domain terms to preserve accurately (do NOT mistranslate): ${cleaned}\n`;
+}
+
 export async function translateSegmentBatch(
   text: string,
   sourceLang: string,
-  targetLangs: string[]
+  targetLangs: string[],
+  glossary?: string
 ): Promise<Record<string, string>> {
   const uniqueTargets = Array.from(
     new Set(targetLangs.filter((lang) => lang && lang !== sourceLang))
@@ -52,12 +59,12 @@ export async function translateSegmentBatch(
   const targetDescriptions = uniqueTargets
     .map((code) => `"${code}": "${getLanguageName(code)}"`)
     .join(', ');
+  const glossaryNote = formatGlossaryBlock(glossary);
 
   try {
     const response = await ai.models.generateContent({
       model: MODEL,
-      contents: `Translate the following live speech segment from ${sourceName} (${sourceLang}) into each requested target language. Keep the tone natural, accurate, and concise for live event subtitles.
-
+      contents: `Translate the following live speech segment from ${sourceName} (${sourceLang}) into each requested target language. Keep the tone natural, accurate, and concise for live event subtitles.${glossaryNote}
 Target languages map: { ${targetDescriptions} }
 
 Segment:
@@ -92,7 +99,8 @@ Return ONLY a JSON object mapping each target language code to its translated st
 export async function translateHistoryBatch(
   segments: { id: string; text: string }[],
   sourceLang: string,
-  targetLang: string
+  targetLang: string,
+  glossary?: string
 ): Promise<Record<string, string>> {
   if (segments.length === 0 || sourceLang === targetLang) return {};
   const ai = getClient();
@@ -100,11 +108,12 @@ export async function translateHistoryBatch(
 
   const sourceName = getLanguageName(sourceLang);
   const targetName = getLanguageName(targetLang);
+  const glossaryNote = formatGlossaryBlock(glossary);
 
   try {
     const response = await ai.models.generateContent({
       model: MODEL,
-      contents: `Translate these live talk segments from ${sourceName} (${sourceLang}) into ${targetName} (${targetLang}).
+      contents: `Translate these live talk segments from ${sourceName} (${sourceLang}) into ${targetName} (${targetLang}).${glossaryNote}
 Return ONLY a JSON object where each key is the segment "id" and the value is the translated text.
 
 Segments:
@@ -150,11 +159,12 @@ export async function generateTalkSummary(
 
   const targetName = getLanguageName(targetLang);
   const sourceName = getLanguageName(room.sourceLanguage);
+  const glossaryNote = formatGlossaryBlock(room.glossary);
 
   const response = await ai.models.generateContent({
     model: MODEL,
     contents: `Sos un asistente especializado en resumir charlas y conferencias.
-A continuación tenés la transcripción completa de la charla "${room.title}" dada por ${room.speakerName} (idioma original: ${sourceName}).
+A continuación tenés la transcripción completa de la charla "${room.title}" dada por ${room.speakerName} (idioma original: ${sourceName}).${glossaryNote}
 
 Generá un resumen claro y estructurado en **${targetName}** usando Markdown, basándote ÚNICAMENTE en lo que dijo el orador. No agregues datos externos ni suposiciones.
 
@@ -212,6 +222,7 @@ export async function answerGroundedQuestion(
   }
 
   const targetName = getLanguageName(targetLang);
+  const glossaryNote = formatGlossaryBlock(room.glossary);
   const recentHistory = history
     .slice(-6)
     .map((h) => `${h.role === 'user' ? 'Asistente' : 'IA'}: ${h.text}`)
@@ -219,7 +230,7 @@ export async function answerGroundedQuestion(
 
   const response = await ai.models.generateContent({
     model: MODEL,
-    contents: `You are a strict, transcript-only Q&A assistant for the talk "${room.title}" by ${room.speakerName}.
+    contents: `You are a strict, transcript-only Q&A assistant for the talk "${room.title}" by ${room.speakerName}.${glossaryNote}
 
 RULES (MANDATORY):
 1. Answer ONLY using facts, opinions, examples, and statements explicitly present in the TRANSCRIPT below.
@@ -274,7 +285,8 @@ export async function transcribeAndTranslateVoiceQuestion(
   audioBuffer: Buffer,
   mimeType: string,
   listenerLang: string,
-  speakerLang: string
+  speakerLang: string,
+  glossary?: string
 ): Promise<{ originalText: string; translatedText: string }> {
   const ai = getClient();
   if (!ai) {
@@ -287,11 +299,12 @@ export async function transcribeAndTranslateVoiceQuestion(
   const speakerLangName = getLanguageName(speakerLang);
   const sameLanguage = listenerLang === speakerLang;
   const cleanMime = mimeType.split(';')[0].trim() || 'audio/webm';
+  const glossaryNote = formatGlossaryBlock(glossary);
 
   const prompt = sameLanguage
-    ? `Transcribe faithfully what the audience member asks in this short audio recording (expected language: ${listenerLangName}). Return JSON with "originalText" and "translatedText" both containing that exact transcription. If there is only silence, background noise, or nothing intelligible, return empty strings for both.`
+    ? `Transcribe faithfully what the audience member asks in this short audio recording (expected language: ${listenerLangName}).${glossaryNote} Return JSON with "originalText" and "translatedText" both containing that exact transcription. If there is only silence, background noise, or nothing intelligible, return empty strings for both.`
     : `1) Transcribe faithfully what the audience member asks in this short audio recording (expected language: ${listenerLangName}) into "originalText".
-2) Translate that question naturally into ${speakerLangName} (${speakerLang}) for the speaker into "translatedText".
+2) Translate that question naturally into ${speakerLangName} (${speakerLang}) for the speaker into "translatedText".${glossaryNote}
 If there is only silence, background noise, or nothing intelligible, return empty strings for both.`;
 
   const response = await ai.models.generateContent({

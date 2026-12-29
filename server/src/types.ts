@@ -12,6 +12,8 @@ export interface UnansweredQuestion {
   id: string;
   question: string;
   originalQuestion?: string;
+  authorName?: string;
+  answered?: boolean;
   language: string;
   hasAudio?: boolean;
   createdAt: number;
@@ -23,6 +25,8 @@ export interface Room {
   speakerName: string;
   sourceLanguage: string;
   scheduledStart?: string;
+  glossary?: string;
+  speakerToken?: string;
   status: RoomStatus;
   createdAt: number;
   startedAt?: number;

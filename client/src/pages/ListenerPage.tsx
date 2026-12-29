@@ -118,6 +118,9 @@ export function ListenerPage() {
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [questionInput, setQuestionInput] = useState('');
+  const [authorName, setAuthorName] = useState(() => {
+    return localStorage.getItem('interprete_author_name') || '';
+  });
   const [asking, setAsking] = useState(false);
 
   const [voiceRecording, setVoiceRecording] = useState(false);
@@ -719,6 +722,9 @@ export function ListenerPage() {
           headers: {
             'Content-Type': mimeType || 'audio/webm',
             'X-Listener-Language': language,
+            ...(authorName.trim()
+              ? { 'X-Author-Name': encodeURIComponent(authorName.trim()) }
+              : {}),
           },
           body: blob,
         }
@@ -853,7 +859,11 @@ export function ListenerPage() {
       const res = await fetch(`/api/rooms/${normalizedId}/unanswered`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: questionText, language }),
+        body: JSON.stringify({
+          question: questionText,
+          language,
+          authorName: authorName.trim() || undefined,
+        }),
       });
       if (res.ok) {
         setMessages((prev) =>
@@ -1524,6 +1534,17 @@ export function ListenerPage() {
                   {voiceError}
                 </div>
               )}
+
+              <input
+                className="input"
+                style={{ padding: '7px 11px', fontSize: '0.82rem', flexShrink: 0 }}
+                placeholder="Tu nombre para preguntas al orador (opcional · por defecto Anónimo)"
+                value={authorName}
+                onChange={(e) => {
+                  setAuthorName(e.target.value);
+                  localStorage.setItem('interprete_author_name', e.target.value);
+                }}
+              />
 
               {voiceRecording ? (
                 <div

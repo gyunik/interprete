@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import {
   isR2Configured,
   loadRoomSnapshotFromR2,
@@ -97,6 +98,7 @@ class RoomStore {
     speakerName: string;
     sourceLanguage: string;
     scheduledStart?: string;
+    glossary?: string;
   }): Room {
     let id = generateRoomId();
     while (this.rooms.has(id)) {
@@ -109,6 +111,8 @@ class RoomStore {
       speakerName: params.speakerName.trim() || 'Orador',
       sourceLanguage: params.sourceLanguage || 'es',
       scheduledStart: params.scheduledStart?.trim() || undefined,
+      glossary: params.glossary?.trim() || undefined,
+      speakerToken: crypto.randomBytes(12).toString('hex'),
       status: 'waiting',
       createdAt: Date.now(),
       segments: [],
@@ -120,6 +124,18 @@ class RoomStore {
     this.saveToDisk();
     this.scheduleR2Sync(room, true);
     return room;
+  }
+
+  toPublicRoom(room: Room): Omit<Room, 'speakerToken'> {
+    const { speakerToken: _ignored, ...publicRoom } = room;
+    return publicRoom;
+  }
+
+  isSpeakerAuthorized(roomId: string, token?: string): boolean {
+    const room = this.getRoom(roomId);
+    if (!room) return false;
+    if (!room.speakerToken) return true;
+    return Boolean(token && token.trim() === room.speakerToken);
   }
 
   getRoom(id: string): Room | undefined {
@@ -149,6 +165,14 @@ class RoomStore {
       speakerName: (snapshot.speakerName || 'Orador').trim() || 'Orador',
       sourceLanguage: snapshot.sourceLanguage || 'es',
       scheduledStart: snapshot.scheduledStart?.trim() || undefined,
+      glossary:
+        typeof snapshot.glossary === 'string' && snapshot.glossary.trim()
+          ? snapshot.glossary.trim()
+          : undefined,
+      speakerToken:
+        typeof snapshot.speakerToken === 'string' && snapshot.speakerToken.trim()
+          ? snapshot.speakerToken.trim()
+          : undefined,
       status:
         snapshot.status === 'live' || snapshot.status === 'ended'
           ? snapshot.status
@@ -285,6 +309,7 @@ class RoomStore {
     language: string,
     options?: {
       originalQuestion?: string;
+      authorName?: string;
       audioBuffer?: Buffer;
       audioMimeType?: string;
     }
@@ -303,11 +328,28 @@ class RoomStore {
       id,
       question: question.trim(),
       originalQuestion: options?.originalQuestion?.trim() || undefined,
+      authorName: options?.authorName?.trim() || undefined,
+      answered: false,
       language,
       hasAudio: hasAudio || undefined,
       createdAt: Date.now(),
     };
     room.unansweredQuestions.push(item);
+    this.saveToDisk();
+    this.scheduleR2Sync(room, true);
+    return item;
+  }
+
+  setQuestionAnswered(
+    roomId: string,
+    questionId: string,
+    answered: boolean
+  ): UnansweredQuestion | undefined {
+    const room = this.getRoom(roomId);
+    if (!room) return undefined;
+    const item = room.unansweredQuestions.find((q) => q.id === questionId);
+    if (!item) return undefined;
+    item.answered = answered;
     this.saveToDisk();
     this.scheduleR2Sync(room, true);
     return item;

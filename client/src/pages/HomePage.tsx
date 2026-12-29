@@ -21,12 +21,28 @@ export function HomePage() {
   const [speakerName, setSpeakerName] = useState('');
   const [sourceLanguage, setSourceLanguage] = useState('es');
   const [scheduledStart, setScheduledStart] = useState('');
+  const [glossary, setGlossary] = useState('');
+  const [requiresOrganizerCode, setRequiresOrganizerCode] = useState(false);
+  const [organizerCode, setOrganizerCode] = useState(() => {
+    return localStorage.getItem('interprete_organizer_code') || '';
+  });
   const [timePickerOpen, setTimePickerOpen] = useState(false);
   const timePickerRef = useRef<HTMLDivElement | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
 
   const [joinCode, setJoinCode] = useState('');
+
+  useEffect(() => {
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.requiresOrganizerCode === 'boolean') {
+          setRequiresOrganizerCode(data.requiresOrganizerCode);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!timePickerOpen) return;
@@ -99,11 +115,22 @@ export function HomePage() {
           speakerName: speakerName.trim() || 'Orador',
           sourceLanguage,
           scheduledStart: scheduledStart.trim() || undefined,
+          glossary: glossary.trim() || undefined,
+          organizerCode: organizerCode.trim() || undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'No se pudo crear la sala');
+      }
+      if (organizerCode.trim()) {
+        localStorage.setItem('interprete_organizer_code', organizerCode.trim());
+      }
+      if (data.speakerToken) {
+        localStorage.setItem(
+          `interprete_speaker_token_${data.room.id}`,
+          data.speakerToken
+        );
       }
       navigate(`/speaker/${data.room.id}`);
     } catch (err) {
@@ -320,6 +347,32 @@ export function HomePage() {
                       ))}
                     </select>
                   </div>
+
+                  <div className={`home-field ${requiresOrganizerCode ? 'home-col-6' : 'home-col-12'}`}>
+                    <label htmlFor="speaker-glossary">Glosario / nombres clave (opcional)</label>
+                    <input
+                      id="speaker-glossary"
+                      className="home-input"
+                      placeholder="Ej: Kubernetes, Fintech, Laura Gómez"
+                      value={glossary}
+                      onChange={(e) => setGlossary(e.target.value)}
+                    />
+                  </div>
+
+                  {requiresOrganizerCode && (
+                    <div className="home-field home-col-6">
+                      <label htmlFor="speaker-org-code">Código de organizador</label>
+                      <input
+                        id="speaker-org-code"
+                        type="password"
+                        className="home-input"
+                        placeholder="Ingresá tu código"
+                        value={organizerCode}
+                        onChange={(e) => setOrganizerCode(e.target.value)}
+                        autoComplete="off"
+                      />
+                    </div>
+                  )}
 
                   {createError && (
                     <div className="home-col-12 home-form-error" role="alert">

@@ -23,6 +23,8 @@ import {
   VideoOff,
   Volume2,
   X,
+  KeyRound,
+  CheckCircle2,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { ThemeToggle } from '../components/ThemeToggle';
@@ -107,7 +109,24 @@ export function SpeakerPage() {
   const [lanOrigins, setLanOrigins] = useState<string[]>([]);
   const [selectedOrigin, setSelectedOrigin] = useState(window.location.origin);
   const [copied, setCopied] = useState(false);
+  const [copiedSpeakerLink, setCopiedSpeakerLink] = useState(false);
   const [qrFullscreen, setQrFullscreen] = useState(false);
+
+  const [speakerToken, setSpeakerToken] = useState(() => {
+    const urlToken = new URLSearchParams(window.location.search).get('token')?.trim();
+    if (urlToken) {
+      try {
+        localStorage.setItem(`interprete_speaker_token_${normalizedId}`, urlToken);
+      } catch {
+        // ignore
+      }
+      return urlToken;
+    }
+    return localStorage.getItem(`interprete_speaker_token_${normalizedId}`) || '';
+  });
+  const [speakerAuthorized, setSpeakerAuthorized] = useState(true);
+  const [tokenInput, setTokenInput] = useState('');
+  const [authError, setAuthError] = useState('');
 
   const [micState, setMicState] = useState<MicState>('off');
   const [audioLevel, setAudioLevel] = useState(0);
@@ -169,14 +188,23 @@ export function SpeakerPage() {
   }, [broadcastCamera]);
 
   useEffect(() => {
+    setLoading(true);
+    setAuthError('');
     async function load() {
       try {
+        const headers = speakerToken
+          ? { 'x-speaker-token': speakerToken }
+          : undefined;
         const [roomRes, healthRes] = await Promise.all([
-          fetch(`/api/rooms/${normalizedId}`),
+          fetch(`/api/rooms/${normalizedId}`, { headers }),
           fetch('/api/health'),
         ]);
 
-        let roomData: { room: Room; stats?: RoomStats } | null = null;
+        let roomData: {
+          room: Room;
+          stats?: RoomStats;
+          speakerAuthorized?: boolean;
+        } | null = null;
 
         if (roomRes.ok) {
           roomData = await roomRes.json();
@@ -191,7 +219,10 @@ export function SpeakerPage() {
               {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ room: parsedBackup }),
+                body: JSON.stringify({
+                  room: parsedBackup,
+                  speakerToken: speakerToken || undefined,
+                }),
               }
             );
             if (restoreRes.ok) {
@@ -205,6 +236,7 @@ export function SpeakerPage() {
         }
 
         setRoom(roomData.room);
+        setSpeakerAuthorized(roomData.speakerAuthorized !== false);
         roomStatusRef.current = roomData.room.status;
         setStats(roomData.stats || { listenerCount: 0, activeLanguages: [] });
 
@@ -232,11 +264,11 @@ export function SpeakerPage() {
       }
     }
     load();
-  }, [normalizedId]);
+  }, [normalizedId, speakerToken]);
 
   // Auto-open speaker's local camera preview silently when entering (if webcam exists)
   useEffect(() => {
-    if (!room || room.status === 'ended') return;
+    if (!room || !speakerAuthorized || room.status === 'ended') return;
     let cancelled = false;
 
     async function initLocalPreview() {
@@ -265,12 +297,23 @@ export function SpeakerPage() {
     return () => {
       cancelled = true;
     };
-  }, [Boolean(room)]);
+  }, [Boolean(room), speakerAuthorized]);
 
   useEffect(() => {
-    if (!room) return;
+    if (!room || !speakerAuthorized) return;
     const socket = getSocket();
-    socket.emit('join-room', { roomId: normalizedId, role: 'speaker' });
+    socket.emit('join-room', {
+      roomId: normalizedId,
+      role: 'speaker',
+      speakerToken: speakerToken || undefined,
+    });
+
+    const onSpeakerAuthError = (payload: { message?: string }) => {
+      setSpeakerAuthorized(false);
+      setAuthError(
+        payload.message || 'Acceso de orador restringido. Ingresá el token de la sala.'
+      );
+    };
 
     const onStats = (nextStats: RoomStats) => setStats(nextStats);
     const onSegmentCreated = (seg: TranscriptSegment) => {
@@ -287,6 +330,17 @@ export function SpeakerPage() {
         return {
           ...prev,
           unansweredQuestions: [...prev.unansweredQuestions, item],
+        };
+      });
+    };
+    const onUnansweredUpdated = (updated: UnansweredQuestion) => {
+      setRoom((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          unansweredQuestions: prev.unansweredQuestions.map((q) =>
+            q.id === updated.id ? updated : q
+          ),
         };
       });
     };
@@ -370,9 +424,11 @@ export function SpeakerPage() {
       }
     };
 
+    socket.on('speaker-auth-error', onSpeakerAuthError);
     socket.on('room-stats', onStats);
     socket.on('segment-created', onSegmentCreated);
     socket.on('unanswered-added', onUnanswered);
+    socket.on('unanswered-updated', onUnansweredUpdated);
     socket.on('webrtc-watchers-sync', onWatchersSync);
     socket.on('webrtc-watcher-joined', onWatcherJoined);
     socket.on('webrtc-watcher-left', onWatcherLeft);
@@ -380,16 +436,18 @@ export function SpeakerPage() {
     socket.on('webrtc-ice-candidate', onWebRtcIce);
 
     return () => {
+      socket.off('speaker-auth-error', onSpeakerAuthError);
       socket.off('room-stats', onStats);
       socket.off('segment-created', onSegmentCreated);
       socket.off('unanswered-added', onUnanswered);
+      socket.off('unanswered-updated', onUnansweredUpdated);
       socket.off('webrtc-watchers-sync', onWatchersSync);
       socket.off('webrtc-watcher-joined', onWatcherJoined);
       socket.off('webrtc-watcher-left', onWatcherLeft);
       socket.off('webrtc-answer', onWebRtcAnswer);
       socket.off('webrtc-ice-candidate', onWebRtcIce);
     };
-  }, [normalizedId, Boolean(room)]);
+  }, [normalizedId, Boolean(room), speakerAuthorized, speakerToken]);
 
   // Scroll ONLY the internal transcription box (never the page)
   useEffect(() => {
@@ -630,6 +688,7 @@ export function SpeakerPage() {
           headers: {
             'Content-Type': 'application/octet-stream',
             'X-Audio-Mime-Type': mimeType,
+            ...(speakerToken ? { 'X-Speaker-Token': speakerToken } : {}),
           },
           body: blob,
         });
@@ -729,7 +788,10 @@ export function SpeakerPage() {
     try {
       const res = await fetch(`/api/rooms/${normalizedId}/audio-finalize`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(speakerToken ? { 'X-Speaker-Token': speakerToken } : {}),
+        },
         body: JSON.stringify({ mimeType: talkMimeTypeRef.current }),
       });
       if (res.ok) {
@@ -991,6 +1053,62 @@ export function SpeakerPage() {
     }
   }
 
+  async function copySpeakerPrivateLink() {
+    if (!speakerToken) return;
+    const url = `${window.location.origin}/speaker/${normalizedId}?token=${encodeURIComponent(speakerToken)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedSpeakerLink(true);
+      setTimeout(() => setCopiedSpeakerLink(false), 2200);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleToggleQuestionAnswered(q: UnansweredQuestion) {
+    try {
+      const res = await fetch(`/api/rooms/${normalizedId}/questions/${q.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(speakerToken ? { 'X-Speaker-Token': speakerToken } : {}),
+        },
+        body: JSON.stringify({
+          answered: !q.answered,
+          speakerToken: speakerToken || undefined,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { item: UnansweredQuestion };
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                unansweredQuestions: prev.unansweredQuestions.map((item) =>
+                  item.id === data.item.id ? data.item : item
+                ),
+              }
+            : prev
+        );
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleApplyToken(e: FormEvent) {
+    e.preventDefault();
+    const cleaned = tokenInput.trim();
+    if (!cleaned) return;
+    try {
+      localStorage.setItem(`interprete_speaker_token_${normalizedId}`, cleaned);
+    } catch {
+      // ignore
+    }
+    setAuthError('');
+    setSpeakerToken(cleaned);
+  }
+
   if (loading) {
     return <div className="container">Cargando consola del orador...</div>;
   }
@@ -1003,6 +1121,44 @@ export function SpeakerPage() {
           <Link className="btn btn-secondary" to="/">
             Volver al inicio
           </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!speakerAuthorized) {
+    return (
+      <div className="speaker-page" style={{ overflow: 'auto' }}>
+        <div className="container" style={{ maxWidth: 520, margin: 'auto' }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <KeyRound size={20} color="var(--sp-primary)" />
+              <h2 style={{ margin: 0, fontSize: '1.25rem' }}>Acceso de orador restringido</h2>
+            </div>
+            <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--sp-text-muted)', lineHeight: 1.5 }}>
+              {authError ||
+                `La sala "${room.title}" (${room.id}) está protegida. Abrila desde el navegador donde la creaste o pegá el token privado de orador.`}
+            </p>
+            <form onSubmit={handleApplyToken} style={{ display: 'flex', gap: 8 }}>
+              <input
+                className="input"
+                placeholder="Pegá el token de orador..."
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+              />
+              <button className="btn btn-primary" type="submit" disabled={!tokenInput.trim()}>
+                Entrar
+              </button>
+            </form>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <Link className="btn btn-secondary" to={`/room/${normalizedId}`}>
+                Ir a vista de asistente
+              </Link>
+              <Link className="btn btn-ghost" to="/">
+                <ArrowLeft size={14} /> Volver al inicio
+              </Link>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -1613,6 +1769,27 @@ export function SpeakerPage() {
                     </span>
                     <ArrowRight size={14} />
                   </a>
+                  {speakerToken && (
+                    <button
+                      type="button"
+                      onClick={copySpeakerPrivateLink}
+                      className="speaker-action-link"
+                      style={{ cursor: 'pointer', textAlign: 'left' }}
+                      title="Copia un enlace privado para abrir la consola del orador en otro dispositivo"
+                    >
+                      <span className="speaker-action-link-label">
+                        {copiedSpeakerLink ? (
+                          <Check size={14} color="#10b981" />
+                        ) : (
+                          <KeyRound size={14} />
+                        )}
+                        {copiedSpeakerLink
+                          ? 'Enlace privado copiado ✓'
+                          : 'Copiar acceso privado de orador'}
+                      </span>
+                      <Copy size={13} />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1648,50 +1825,77 @@ export function SpeakerPage() {
 
             {room.unansweredQuestions.length > 0 && (
               <section className="speaker-questions-card">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
-                  <HelpCircle size={16} color="var(--sp-warning-text)" />
-                  <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
-                    Preguntas sin cubrir ({room.unansweredQuestions.length})
-                  </h3>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 7, marginBottom: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <HelpCircle size={16} color="var(--sp-warning-text)" />
+                    <h3 style={{ margin: 0, fontSize: '0.96rem', fontWeight: 700 }}>
+                      Preguntas de la audiencia (
+                      {room.unansweredQuestions.filter((q) => !q.answered).length} pendientes)
+                    </h3>
+                  </div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {room.unansweredQuestions.map((q) => (
-                    <div
-                      key={q.id}
-                      style={{
-                        background: 'var(--sp-bg)',
-                        border: '1px solid var(--sp-border)',
-                        borderRadius: 10,
-                        padding: '9px 11px',
-                        fontSize: '0.85rem',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 5,
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                        <span style={{ lineHeight: 1.4 }}>{q.question}</span>
-                        {q.language !== room.sourceLanguage && (
-                          <span className="speaker-lang-pill" style={{ flexShrink: 0 }}>
-                            {getLanguageOption(q.language).name}
+                  {[...room.unansweredQuestions]
+                    .sort((a, b) => Number(Boolean(a.answered)) - Number(Boolean(b.answered)))
+                    .map((q) => (
+                      <div
+                        key={q.id}
+                        style={{
+                          background: 'var(--sp-bg)',
+                          border: '1px solid var(--sp-border)',
+                          borderRadius: 10,
+                          padding: '9px 11px',
+                          fontSize: '0.85rem',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                          opacity: q.answered ? 0.62 : 1,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                          <span
+                            style={{
+                              lineHeight: 1.4,
+                              textDecoration: q.answered ? 'line-through' : 'none',
+                            }}
+                          >
+                            {q.question}
                           </span>
-                        )}
-                      </div>
-                      {q.originalQuestion && q.originalQuestion !== q.question && (
-                        <div style={{ fontSize: '0.76rem', color: 'var(--sp-text-muted)', fontStyle: 'italic' }}>
-                          Original: {q.originalQuestion}
+                          {q.language !== room.sourceLanguage && (
+                            <span className="speaker-lang-pill" style={{ flexShrink: 0 }}>
+                              {getLanguageOption(q.language).name}
+                            </span>
+                          )}
                         </div>
-                      )}
-                      {q.hasAudio && (
-                        <audio
-                          controls
-                          preload="none"
-                          src={`/api/rooms/${room.id}/questions/${q.id}/audio`}
-                          style={{ width: '100%', height: 32, marginTop: 2 }}
-                        />
-                      )}
-                    </div>
-                  ))}
+                        {q.originalQuestion && q.originalQuestion !== q.question && (
+                          <div style={{ fontSize: '0.76rem', color: 'var(--sp-text-muted)', fontStyle: 'italic' }}>
+                            Original: {q.originalQuestion}
+                          </div>
+                        )}
+                        {q.hasAudio && (
+                          <audio
+                            controls
+                            preload="none"
+                            src={`/api/rooms/${room.id}/questions/${q.id}/audio`}
+                            style={{ width: '100%', height: 32, marginTop: 2 }}
+                          />
+                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '0.74rem', color: 'var(--sp-text-muted)', fontWeight: 600 }}>
+                            {q.authorName ? `De: ${q.authorName}` : 'Anónimo'}
+                          </span>
+                          <button
+                            type="button"
+                            className={`btn ${q.answered ? 'btn-ghost' : 'btn-secondary'}`}
+                            style={{ padding: '4px 9px', fontSize: '0.74rem' }}
+                            onClick={() => handleToggleQuestionAnswered(q)}
+                          >
+                            <CheckCircle2 size={12} color={q.answered ? '#10b981' : undefined} />
+                            {q.answered ? 'Respondida' : 'Marcar respondida'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                 </div>
               </section>
             )}

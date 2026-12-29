@@ -28,7 +28,19 @@ import { Room, SUPPORTED_LANGUAGES } from './types.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const MAX_VIDEO_WATCHERS = Number(process.env.MAX_VIDEO_WATCHERS || 5);
+const ORGANIZER_ACCESS_CODE = (process.env.ORGANIZER_ACCESS_CODE || '').trim();
 const AUDIO_TMP_DIR = path.join(os.tmpdir(), 'interprete-audio');
+
+function extractSpeakerToken(req: express.Request): string | undefined {
+  const headerToken = req.headers['x-speaker-token'];
+  if (typeof headerToken === 'string' && headerToken.trim()) {
+    return headerToken.trim();
+  }
+  if (typeof req.query.token === 'string' && req.query.token.trim()) {
+    return req.query.token.trim();
+  }
+  return undefined;
+}
 
 const app = express();
 app.use(cors());
@@ -139,6 +151,7 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     geminiConfigured: isGeminiConfigured(),
     r2Configured: isR2Configured(),
+    requiresOrganizerCode: Boolean(ORGANIZER_ACCESS_CODE),
     languages: SUPPORTED_LANGUAGES,
     lanIps,
     lanOrigins: lanIps.map((ip) => `http://${ip}:5173`),
@@ -156,19 +169,44 @@ app.get('/api/r2-check', async (_req, res) => {
 });
 
 app.post('/api/rooms', (req, res) => {
-  const { title, speakerName, sourceLanguage, scheduledStart } = req.body as {
+  const {
+    title,
+    speakerName,
+    sourceLanguage,
+    scheduledStart,
+    glossary,
+    organizerCode,
+  } = req.body as {
     title?: string;
     speakerName?: string;
     sourceLanguage?: string;
     scheduledStart?: string;
+    glossary?: string;
+    organizerCode?: string;
   };
+
+  if (
+    ORGANIZER_ACCESS_CODE &&
+    (organizerCode || '').trim() !== ORGANIZER_ACCESS_CODE
+  ) {
+    res.status(403).json({
+      error:
+        'Código de organizador inválido o faltante. Pedilo al administrador para crear salas.',
+    });
+    return;
+  }
+
   const room = roomStore.createRoom({
     title: title || 'Charla en vivo',
     speakerName: speakerName || 'Orador',
     sourceLanguage: sourceLanguage || 'es',
     scheduledStart,
+    glossary,
   });
-  res.status(201).json({ room });
+  res.status(201).json({
+    room: roomStore.toPublicRoom(room),
+    speakerToken: room.speakerToken,
+  });
 });
 
 app.get('/api/rooms/:id', async (req, res) => {
@@ -177,7 +215,12 @@ app.get('/api/rooms/:id', async (req, res) => {
     res.status(404).json({ error: 'Sala no encontrada' });
     return;
   }
-  res.json({ room, stats: getListenerStats(room.id) });
+  const token = extractSpeakerToken(req);
+  res.json({
+    room: roomStore.toPublicRoom(room),
+    stats: getListenerStats(room.id),
+    speakerAuthorized: roomStore.isSpeakerAuthorized(room.id, token),
+  });
 });
 
 app.post('/api/rooms/:id/restore', (req, res) => {
@@ -186,13 +229,27 @@ app.post('/api/rooms/:id/restore', (req, res) => {
     res.status(400).json({ error: 'Código de sala inválido' });
     return;
   }
-  const { room: snapshot } = req.body as { room?: Partial<Room> };
+  const { room: snapshot, speakerToken } = req.body as {
+    room?: Partial<Room>;
+    speakerToken?: string;
+  };
   if (!snapshot || typeof snapshot !== 'object') {
     res.status(400).json({ error: 'Datos de sala requeridos' });
     return;
   }
-  const room = roomStore.restoreRoom({ ...snapshot, id: roomId });
-  res.json({ room, stats: getListenerStats(room.id) });
+  const room = roomStore.restoreRoom({
+    ...snapshot,
+    speakerToken: speakerToken || snapshot.speakerToken,
+    id: roomId,
+  });
+  res.json({
+    room: roomStore.toPublicRoom(room),
+    stats: getListenerStats(room.id),
+    speakerAuthorized: roomStore.isSpeakerAuthorized(
+      room.id,
+      speakerToken || extractSpeakerToken(req)
+    ),
+  });
 });
 
 app.post('/api/rooms/:id/translate-history', async (req, res) => {
@@ -217,7 +274,8 @@ app.post('/api/rooms/:id/translate-history', async (req, res) => {
   const translated = await translateHistoryBatch(
     batch,
     room.sourceLanguage,
-    language
+    language,
+    room.glossary
   );
   for (const [segId, translatedText] of Object.entries(translated)) {
     roomStore.saveSegmentTranslations(room.id, segId, {
@@ -289,9 +347,10 @@ app.post('/api/rooms/:id/ask', async (req, res) => {
 });
 
 app.post('/api/rooms/:id/unanswered', async (req, res) => {
-  const { question, language } = req.body as {
+  const { question, language, authorName } = req.body as {
     question?: string;
     language?: string;
+    authorName?: string;
   };
   if (!question?.trim()) {
     res.status(400).json({ error: 'Pregunta vacía' });
@@ -301,7 +360,8 @@ app.post('/api/rooms/:id/unanswered', async (req, res) => {
   const saved = roomStore.addUnansweredQuestion(
     req.params.id,
     question,
-    language || 'es'
+    language || 'es',
+    { authorName }
   );
   if (!saved) {
     res.status(404).json({ error: 'Sala no encontrada' });
@@ -322,6 +382,11 @@ app.post(
       return;
     }
 
+    if (!roomStore.isSpeakerAuthorized(roomId, extractSpeakerToken(req))) {
+      res.status(403).json({ error: 'No autorizado para subir audio de sala' });
+      return;
+    }
+
     const audioBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     if (audioBuffer.length < 200) {
       res.status(400).json({ error: 'No se recibió audio suficiente.' });
@@ -334,6 +399,19 @@ app.post(
         req.headers['x-listener-language'].trim()) ||
       room.sourceLanguage;
 
+    const rawAuthorHeader =
+      typeof req.headers['x-author-name'] === 'string'
+        ? req.headers['x-author-name']
+        : '';
+    let authorName = '';
+    if (rawAuthorHeader) {
+      try {
+        authorName = decodeURIComponent(rawAuthorHeader).trim();
+      } catch {
+        authorName = rawAuthorHeader.trim();
+      }
+    }
+
     const mimeType =
       (typeof req.headers['content-type'] === 'string' &&
         req.headers['content-type'].split(';')[0].trim()) ||
@@ -345,7 +423,8 @@ app.post(
           audioBuffer,
           mimeType,
           listenerLang,
-          room.sourceLanguage
+          room.sourceLanguage,
+          room.glossary
         );
 
       if (!translatedText) {
@@ -365,6 +444,7 @@ app.post(
             originalText && originalText !== translatedText
               ? originalText
               : undefined,
+          authorName: authorName || undefined,
           audioBuffer,
           audioMimeType: mimeType,
         }
@@ -387,6 +467,39 @@ app.post(
   }
 );
 
+app.patch('/api/rooms/:id/questions/:qid', async (req, res) => {
+  const roomId = req.params.id.trim().toUpperCase();
+  const room = await roomStore.getRoomOrLoadFromR2(roomId);
+  if (!room) {
+    res.status(404).json({ error: 'Sala no encontrada' });
+    return;
+  }
+
+  const token =
+    extractSpeakerToken(req) ||
+    (typeof req.body?.speakerToken === 'string'
+      ? req.body.speakerToken.trim()
+      : undefined);
+
+  if (!roomStore.isSpeakerAuthorized(roomId, token)) {
+    res.status(403).json({ error: 'Solo el orador puede actualizar preguntas.' });
+    return;
+  }
+
+  const answered = Boolean(req.body?.answered);
+  const updated = roomStore.setQuestionAnswered(
+    roomId,
+    req.params.qid,
+    answered
+  );
+  if (!updated) {
+    res.status(404).json({ error: 'Pregunta no encontrada' });
+    return;
+  }
+  io.to(roomId).emit('unanswered-updated', updated);
+  res.json({ item: updated });
+});
+
 app.get('/api/rooms/:id/questions/:qid/audio', (req, res) => {
   const audio = roomStore.getQuestionAudio(req.params.id, req.params.qid);
   if (!audio) {
@@ -407,6 +520,11 @@ app.post(
     const room = await roomStore.getRoomOrLoadFromR2(roomId);
     if (!room) {
       res.status(404).json({ error: 'Sala no encontrada' });
+      return;
+    }
+
+    if (!roomStore.isSpeakerAuthorized(roomId, extractSpeakerToken(req))) {
+      res.status(403).json({ error: 'No autorizado para subir audio de sala' });
       return;
     }
 
@@ -453,6 +571,11 @@ app.post('/api/rooms/:id/audio-finalize', async (req, res) => {
   const room = await roomStore.getRoomOrLoadFromR2(roomId);
   if (!room) {
     res.status(404).json({ error: 'Sala no encontrada' });
+    return;
+  }
+
+  if (!roomStore.isSpeakerAuthorized(roomId, extractSpeakerToken(req))) {
+    res.status(403).json({ error: 'No autorizado para finalizar audio de sala' });
     return;
   }
 
@@ -558,6 +681,7 @@ app.get('/api/rooms/:id/audio', async (req, res) => {
 io.on('connection', (socket) => {
   let joinedRoomId: string | null = null;
   let joinedRole: 'speaker' | 'listener' | null = null;
+  let speakerAuthorized = false;
 
   socket.on(
     'join-room',
@@ -565,12 +689,27 @@ io.on('connection', (socket) => {
       roomId: string;
       role: 'speaker' | 'listener';
       language?: string;
+      speakerToken?: string;
     }) => {
       const roomId = payload.roomId.toUpperCase();
       const room = await roomStore.getRoomOrLoadFromR2(roomId);
       if (!room) {
         socket.emit('room-error', { message: 'Sala no encontrada' });
         return;
+      }
+
+      if (payload.role === 'speaker') {
+        if (!roomStore.isSpeakerAuthorized(roomId, payload.speakerToken)) {
+          speakerAuthorized = false;
+          socket.emit('speaker-auth-error', {
+            message:
+              'Acceso de orador restringido. Abrí la consola desde el navegador donde creaste la sala o pegá el token privado.',
+          });
+          return;
+        }
+        speakerAuthorized = true;
+      } else {
+        speakerAuthorized = false;
       }
 
       joinedRoomId = roomId;
@@ -630,6 +769,7 @@ io.on('connection', (socket) => {
     'speaker-camera-state',
     (payload: { roomId: string; active: boolean }) => {
       const roomId = payload.roomId.toUpperCase();
+      if (!speakerAuthorized || joinedRoomId !== roomId) return;
       roomSpeakers.set(roomId, {
         socketId: socket.id,
         cameraActive: payload.active,
@@ -719,6 +859,7 @@ io.on('connection', (socket) => {
 
   socket.on('start-talk', (payload: { roomId: string }) => {
     const roomId = payload.roomId.toUpperCase();
+    if (!speakerAuthorized || joinedRoomId !== roomId) return;
     const room = roomStore.startRoom(roomId);
     if (room) {
       io.to(roomId).emit('talk-started', { startedAt: room.startedAt });
@@ -727,6 +868,7 @@ io.on('connection', (socket) => {
 
   socket.on('speaker-interim', (payload: { roomId: string; text: string }) => {
     const roomId = payload.roomId.toUpperCase();
+    if (!speakerAuthorized || joinedRoomId !== roomId) return;
     const room = roomStore.getRoom(roomId);
     if (!room || room.status !== 'live') return;
     socket.to(roomId).emit('interim-subtitle', { text: payload.text });
@@ -736,6 +878,7 @@ io.on('connection', (socket) => {
     'speaker-segment',
     async (payload: { roomId: string; text: string }) => {
       const roomId = payload.roomId.toUpperCase();
+      if (!speakerAuthorized || joinedRoomId !== roomId) return;
       const room = roomStore.getRoom(roomId);
       if (!room || room.status !== 'live' || !payload.text?.trim()) return;
 
@@ -753,7 +896,8 @@ io.on('connection', (socket) => {
         const translations = await translateSegmentBatch(
           segment.text,
           room.sourceLanguage,
-          targetLangs
+          targetLangs,
+          room.glossary
         );
         if (Object.keys(translations).length > 0) {
           roomStore.saveSegmentTranslations(roomId, segment.id, translations);
@@ -768,6 +912,7 @@ io.on('connection', (socket) => {
 
   socket.on('end-talk', (payload: { roomId: string }) => {
     const roomId = payload.roomId.toUpperCase();
+    if (!speakerAuthorized || joinedRoomId !== roomId) return;
     const room = roomStore.endRoom(roomId);
     if (room) {
       const sp = roomSpeakers.get(roomId);
@@ -796,6 +941,7 @@ io.on('connection', (socket) => {
 
   socket.on('reopen-talk', (payload: { roomId: string }) => {
     const roomId = payload.roomId.toUpperCase();
+    if (!speakerAuthorized || joinedRoomId !== roomId) return;
     const room = roomStore.reopenRoom(roomId);
     if (room) {
       io.to(roomId).emit('talk-reopened');
