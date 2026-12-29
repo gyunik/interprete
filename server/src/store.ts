@@ -22,6 +22,7 @@ function generateRoomId(): string {
 
 class RoomStore {
   private rooms = new Map<string, Room>();
+  private questionAudios = new Map<string, { buffer: Buffer; mimeType: string }>();
   private r2SyncTimers = new Map<string, NodeJS.Timeout>();
 
   constructor() {
@@ -281,20 +282,42 @@ class RoomStore {
   addUnansweredQuestion(
     roomId: string,
     question: string,
-    language: string
+    language: string,
+    options?: {
+      originalQuestion?: string;
+      audioBuffer?: Buffer;
+      audioMimeType?: string;
+    }
   ): UnansweredQuestion | undefined {
     const room = this.getRoom(roomId);
     if (!room) return undefined;
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const hasAudio = Boolean(options?.audioBuffer && options.audioBuffer.length > 0);
+    if (hasAudio && options?.audioBuffer) {
+      this.questionAudios.set(`${room.id}:${id}`, {
+        buffer: options.audioBuffer,
+        mimeType: options.audioMimeType || 'audio/webm',
+      });
+    }
     const item: UnansweredQuestion = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id,
       question: question.trim(),
+      originalQuestion: options?.originalQuestion?.trim() || undefined,
       language,
+      hasAudio: hasAudio || undefined,
       createdAt: Date.now(),
     };
     room.unansweredQuestions.push(item);
     this.saveToDisk();
     this.scheduleR2Sync(room, true);
     return item;
+  }
+
+  getQuestionAudio(
+    roomId: string,
+    questionId: string
+  ): { buffer: Buffer; mimeType: string } | undefined {
+    return this.questionAudios.get(`${roomId.trim().toUpperCase()}:${questionId}`);
   }
 }
 

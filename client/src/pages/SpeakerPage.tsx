@@ -1654,7 +1654,7 @@ export function SpeakerPage() {
                     Preguntas sin cubrir ({room.unansweredQuestions.length})
                   </h3>
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {room.unansweredQuestions.map((q) => (
                     <div
                       key={q.id}
@@ -1662,11 +1662,34 @@ export function SpeakerPage() {
                         background: 'var(--sp-bg)',
                         border: '1px solid var(--sp-border)',
                         borderRadius: 10,
-                        padding: '8px 10px',
-                        fontSize: '0.84rem',
+                        padding: '9px 11px',
+                        fontSize: '0.85rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
                       }}
                     >
-                      {q.question}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                        <span style={{ lineHeight: 1.4 }}>{q.question}</span>
+                        {q.language !== room.sourceLanguage && (
+                          <span className="speaker-lang-pill" style={{ flexShrink: 0 }}>
+                            {getLanguageOption(q.language).name}
+                          </span>
+                        )}
+                      </div>
+                      {q.originalQuestion && q.originalQuestion !== q.question && (
+                        <div style={{ fontSize: '0.76rem', color: 'var(--sp-text-muted)', fontStyle: 'italic' }}>
+                          Original: {q.originalQuestion}
+                        </div>
+                      )}
+                      {q.hasAudio && (
+                        <audio
+                          controls
+                          preload="none"
+                          src={`/api/rooms/${room.id}/questions/${q.id}/audio`}
+                          style={{ width: '100%', height: 32, marginTop: 2 }}
+                        />
+                      )}
                     </div>
                   ))}
                 </div>

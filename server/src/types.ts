@@ -11,7 +11,9 @@ export interface TranscriptSegment {
 export interface UnansweredQuestion {
   id: string;
   question: string;
+  originalQuestion?: string;
   language: string;
+  hasAudio?: boolean;
   createdAt: number;
 }
 

@@ -270,6 +270,68 @@ ${question}
   };
 }
 
+export async function transcribeAndTranslateVoiceQuestion(
+  audioBuffer: Buffer,
+  mimeType: string,
+  listenerLang: string,
+  speakerLang: string
+): Promise<{ originalText: string; translatedText: string }> {
+  const ai = getClient();
+  if (!ai) {
+    throw new Error(
+      'Falta configurar GEMINI_API_KEY en server/.env para transcribir preguntas de voz.'
+    );
+  }
+
+  const listenerLangName = getLanguageName(listenerLang);
+  const speakerLangName = getLanguageName(speakerLang);
+  const sameLanguage = listenerLang === speakerLang;
+  const cleanMime = mimeType.split(';')[0].trim() || 'audio/webm';
+
+  const prompt = sameLanguage
+    ? `Transcribe faithfully what the audience member asks in this short audio recording (expected language: ${listenerLangName}). Return JSON with "originalText" and "translatedText" both containing that exact transcription. If there is only silence, background noise, or nothing intelligible, return empty strings for both.`
+    : `1) Transcribe faithfully what the audience member asks in this short audio recording (expected language: ${listenerLangName}) into "originalText".
+2) Translate that question naturally into ${speakerLangName} (${speakerLang}) for the speaker into "translatedText".
+If there is only silence, background noise, or nothing intelligible, return empty strings for both.`;
+
+  const response = await ai.models.generateContent({
+    model: MODEL,
+    contents: [
+      {
+        inlineData: {
+          mimeType: cleanMime,
+          data: audioBuffer.toString('base64'),
+        },
+      },
+      { text: prompt },
+    ],
+    config: {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          originalText: { type: Type.STRING },
+          translatedText: { type: Type.STRING },
+        },
+        required: ['originalText', 'translatedText'],
+      },
+    },
+  });
+
+  const raw = response.text?.trim();
+  if (!raw) {
+    throw new Error('No se recibió transcripción de Gemini.');
+  }
+  const parsed = JSON.parse(raw) as {
+    originalText?: string;
+    translatedText?: string;
+  };
+  const originalText = (parsed.originalText || '').trim();
+  const translatedText = (parsed.translatedText || originalText).trim();
+  return { originalText, translatedText };
+}
+
 export async function testGeminiKey(): Promise<{ ok: boolean; error?: string }> {
   const ai = getClient();
   if (!ai) {

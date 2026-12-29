@@ -13,6 +13,7 @@ import {
   generateTalkSummary,
   isGeminiConfigured,
   testGeminiKey,
+  transcribeAndTranslateVoiceQuestion,
   translateHistoryBatch,
   translateSegmentBatch,
 } from './gemini.js';
@@ -308,6 +309,94 @@ app.post('/api/rooms/:id/unanswered', async (req, res) => {
   }
   io.to(req.params.id.toUpperCase()).emit('unanswered-added', saved);
   res.status(201).json({ item: saved });
+});
+
+app.post(
+  '/api/rooms/:id/voice-question',
+  express.raw({ type: '*/*', limit: '2mb' }),
+  async (req, res) => {
+    const roomId = req.params.id.trim().toUpperCase();
+    const room = await roomStore.getRoomOrLoadFromR2(roomId);
+    if (!room) {
+      res.status(404).json({ error: 'Sala no encontrada' });
+      return;
+    }
+
+    const audioBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (audioBuffer.length < 200) {
+      res.status(400).json({ error: 'No se recibió audio suficiente.' });
+      return;
+    }
+
+    const listenerLang =
+      (typeof req.query.language === 'string' && req.query.language.trim()) ||
+      (typeof req.headers['x-listener-language'] === 'string' &&
+        req.headers['x-listener-language'].trim()) ||
+      room.sourceLanguage;
+
+    const mimeType =
+      (typeof req.headers['content-type'] === 'string' &&
+        req.headers['content-type'].split(';')[0].trim()) ||
+      'audio/webm';
+
+    try {
+      const { originalText, translatedText } =
+        await transcribeAndTranslateVoiceQuestion(
+          audioBuffer,
+          mimeType,
+          listenerLang,
+          room.sourceLanguage
+        );
+
+      if (!translatedText) {
+        res.status(400).json({
+          error:
+            'No se pudo entender una pregunta en el audio. Probá acercarte al micrófono y hablar más claro.',
+        });
+        return;
+      }
+
+      const saved = roomStore.addUnansweredQuestion(
+        roomId,
+        translatedText,
+        listenerLang,
+        {
+          originalQuestion:
+            originalText && originalText !== translatedText
+              ? originalText
+              : undefined,
+          audioBuffer,
+          audioMimeType: mimeType,
+        }
+      );
+
+      if (!saved) {
+        res.status(404).json({ error: 'Sala no encontrada' });
+        return;
+      }
+
+      io.to(roomId).emit('unanswered-added', saved);
+      res.status(201).json({ item: saved });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Error procesando la pregunta de voz';
+      res.status(500).json({ error: message });
+    }
+  }
+);
+
+app.get('/api/rooms/:id/questions/:qid/audio', (req, res) => {
+  const audio = roomStore.getQuestionAudio(req.params.id, req.params.qid);
+  if (!audio) {
+    res.status(404).json({ error: 'Audio de pregunta no disponible' });
+    return;
+  }
+  res.setHeader('Content-Type', audio.mimeType);
+  res.setHeader('Content-Length', String(audio.buffer.length));
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.send(audio.buffer);
 });
 
 app.post(

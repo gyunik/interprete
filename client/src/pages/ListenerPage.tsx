@@ -23,6 +23,8 @@ import {
   EyeOff,
   Volume2,
   VolumeX,
+  Mic,
+  Square,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { FlagIcon } from '../components/FlagIcon';
@@ -118,6 +120,11 @@ export function ListenerPage() {
   const [questionInput, setQuestionInput] = useState('');
   const [asking, setAsking] = useState(false);
 
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [sendingVoice, setSendingVoice] = useState(false);
+  const [voiceError, setVoiceError] = useState('');
+
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraLimitReached, setCameraLimitReached] = useState(false);
   const [videoVisible, setVideoVisible] = useState(true);
@@ -129,6 +136,10 @@ export function ListenerPage() {
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const endedAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceCancelledRef = useRef(false);
 
   const speechQueueRef = useRef<LiveSpeechQueue | null>(null);
   const audioEnabledRef = useRef(audioEnabled);
@@ -675,6 +686,166 @@ export function ListenerPage() {
   function handleAskQuestion(e: FormEvent) {
     e.preventDefault();
     submitQuestion(questionInput);
+  }
+
+  function cleanupVoiceResources() {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    voiceStreamRef.current?.getTracks().forEach((t) => t.stop());
+    voiceStreamRef.current = null;
+    voiceRecorderRef.current = null;
+  }
+
+  useEffect(() => {
+    return () => {
+      voiceCancelledRef.current = true;
+      if (voiceRecorderRef.current && voiceRecorderRef.current.state !== 'inactive') {
+        voiceRecorderRef.current.stop();
+      }
+      cleanupVoiceResources();
+    };
+  }, []);
+
+  async function uploadVoiceQuestion(blob: Blob, mimeType: string) {
+    setSendingVoice(true);
+    setVoiceError('');
+    try {
+      const res = await fetch(
+        `/api/rooms/${normalizedId}/voice-question?language=${encodeURIComponent(language)}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': mimeType || 'audio/webm',
+            'X-Listener-Language': language,
+          },
+          body: blob,
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'No se pudo procesar la pregunta de voz.');
+      }
+
+      const item = data.item as {
+        id: string;
+        question: string;
+        originalQuestion?: string;
+      };
+      const userText = item.originalQuestion || item.question;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}-vq-u`,
+          role: 'user',
+          text: `🎤 ${userText}`,
+        },
+        {
+          id: `${Date.now()}-vq-a`,
+          role: 'assistant',
+          text:
+            item.originalQuestion && item.originalQuestion !== item.question
+              ? `Pregunta enviada al orador ✓ (traducida: "${item.question}")`
+              : 'Pregunta enviada al orador ✓',
+          sentToSpeaker: true,
+        },
+      ]);
+    } catch (err) {
+      setVoiceError(
+        err instanceof Error ? err.message : 'Error enviando la pregunta de voz.'
+      );
+    } finally {
+      setSendingVoice(false);
+    }
+  }
+
+  async function startVoiceQuestion() {
+    if (voiceRecording || sendingVoice) return;
+    setVoiceError('');
+
+    if (
+      typeof MediaRecorder === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setVoiceError('Tu navegador no soporta grabación de voz. Escribí tu pregunta abajo.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = stream;
+      voiceCancelledRef.current = false;
+
+      const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+      const preferredMime =
+        MediaRecorder.isTypeSupported
+          ? candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? ''
+          : '';
+      const recorder = new MediaRecorder(
+        stream,
+        preferredMime ? { mimeType: preferredMime } : undefined
+      );
+      const resolvedMime = (recorder.mimeType || preferredMime || 'audio/webm')
+        .split(';')[0]
+        .trim();
+      const chunks: BlobPart[] = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      recorder.onstop = () => {
+        cleanupVoiceResources();
+        setVoiceRecording(false);
+        setVoiceSeconds(0);
+        if (voiceCancelledRef.current) return;
+        if (chunks.length > 0) {
+          const blob = new Blob(chunks, { type: resolvedMime });
+          void uploadVoiceQuestion(blob, resolvedMime);
+        }
+      };
+
+      voiceRecorderRef.current = recorder;
+      setVoiceSeconds(0);
+      setVoiceRecording(true);
+      recorder.start();
+
+      voiceTimerRef.current = window.setInterval(() => {
+        setVoiceSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= 30) {
+            if (recorder.state !== 'inactive') {
+              recorder.stop();
+            }
+            return 30;
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      cleanupVoiceResources();
+      setVoiceRecording(false);
+      setVoiceError('No se pudo acceder al micrófono. Verificá los permisos del navegador.');
+    }
+  }
+
+  function stopAndSendVoiceQuestion() {
+    voiceCancelledRef.current = false;
+    if (voiceRecorderRef.current && voiceRecorderRef.current.state !== 'inactive') {
+      voiceRecorderRef.current.stop();
+    }
+  }
+
+  function cancelVoiceQuestion() {
+    voiceCancelledRef.current = true;
+    if (voiceRecorderRef.current && voiceRecorderRef.current.state !== 'inactive') {
+      voiceRecorderRef.current.stop();
+    } else {
+      cleanupVoiceResources();
+      setVoiceRecording(false);
+      setVoiceSeconds(0);
+    }
   }
 
   async function sendQuestionToSpeaker(msgId: string, questionText: string) {
@@ -1348,22 +1519,97 @@ export function ListenerPage() {
                 ))}
               </div>
 
-              <form onSubmit={handleAskQuestion} style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-                <input
-                  className="input"
-                  placeholder={`Escribí tu pregunta en ${activeLangObj.name}...`}
-                  value={questionInput}
-                  onChange={(e) => setQuestionInput(e.target.value)}
-                  disabled={asking || room.segments.length === 0}
-                />
-                <button
-                  className="btn btn-primary"
-                  type="submit"
-                  disabled={asking || !questionInput.trim() || room.segments.length === 0}
+              {voiceError && (
+                <div style={{ fontSize: '0.82rem', color: '#fca5a5', flexShrink: 0 }}>
+                  {voiceError}
+                </div>
+              )}
+
+              {voiceRecording ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '9px 12px',
+                    borderRadius: 12,
+                    background: 'rgba(239, 68, 68, 0.12)',
+                    border: '1px solid rgba(239, 68, 68, 0.35)',
+                    flexShrink: 0,
+                    flexWrap: 'wrap',
+                  }}
                 >
-                  {asking ? <Loader2 size={16} /> : <Send size={16} />}
-                </button>
-              </form>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem', fontWeight: 600 }}>
+                    <span className="pulse-dot" />
+                    <span>
+                      Grabando pregunta para el orador · 0:{String(voiceSeconds).padStart(2, '0')} / 0:30
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ padding: '6px 10px', fontSize: '0.8rem' }}
+                      onClick={cancelVoiceQuestion}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+                      onClick={stopAndSendVoiceQuestion}
+                    >
+                      <Square size={12} /> Enviar al orador
+                    </button>
+                  </div>
+                </div>
+              ) : sendingVoice ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    background: 'var(--surface-2)',
+                    border: '1px solid var(--border)',
+                    fontSize: '0.86rem',
+                    color: 'var(--text-muted)',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Loader2 size={15} /> Transcribiendo y enviando pregunta al orador...
+                </div>
+              ) : (
+                <form onSubmit={handleAskQuestion} style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+                  <input
+                    className="input"
+                    placeholder={`Escribí tu pregunta en ${activeLangObj.name}...`}
+                    value={questionInput}
+                    onChange={(e) => setQuestionInput(e.target.value)}
+                    disabled={asking || room.segments.length === 0}
+                  />
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={startVoiceQuestion}
+                    disabled={asking || sendingVoice}
+                    title={`Enviar pregunta por voz al orador en ${activeLangObj.name} (máx. 30s)`}
+                  >
+                    <Mic size={16} />
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    type="submit"
+                    disabled={asking || !questionInput.trim() || room.segments.length === 0}
+                  >
+                    {asking ? <Loader2 size={16} /> : <Send size={16} />}
+                  </button>
+                </form>
+              )}
             </section>
           )}
         </>
