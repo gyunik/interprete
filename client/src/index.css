@@ -217,7 +217,7 @@ body.stage-transparent .app-bg {
 }
 
 body.light-mode .home-page {
-  --home-bg: #f8fafc;
+  --home-bg: #eef2f7;
   --home-surface: #ffffff;
   --home-surface-low: #f1f5f9;
   --home-surface-showcase: rgba(255, 255, 255, 0.65);
@@ -262,7 +262,7 @@ body.light-mode .home-page {
 }
 
 body.light-mode .home-header {
-  background: rgba(248, 250, 252, 0.92);
+  background: rgba(255, 255, 255, 0.94);
 }
 
 .home-header-inner {
@@ -319,22 +319,22 @@ body.light-mode .home-header {
 }
 
 .home-hero-section {
-  padding-top: 48px;
-  padding-bottom: 48px;
+  padding-top: 24px;
+  padding-bottom: 32px;
 }
 
 .home-hero-copy {
-  max-width: 740px;
-  margin: 0 auto 36px;
+  max-width: 720px;
+  margin: 0 auto 22px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
 .home-hero-title {
-  font-size: clamp(2.15rem, 4.4vw, 3.1rem);
+  font-size: clamp(1.9rem, 3.6vw, 2.55rem);
   line-height: 1.08;
   letter-spacing: -0.025em;
   font-weight: 700;
@@ -347,9 +347,9 @@ body.light-mode .home-header {
 
 .home-hero-subtitle {
   margin: 0;
-  max-width: 630px;
-  font-size: 1rem;
-  line-height: 1.55;
+  max-width: 670px;
+  font-size: 0.95rem;
+  line-height: 1.5;
   color: var(--home-text-muted);
 }
 
@@ -1355,7 +1355,7 @@ body.oled-mode .speaker-page {
 }
 
 body.light-mode .speaker-page {
-  --sp-bg: #f8fafc;
+  --sp-bg: #eef2f7;
   --sp-surface: #ffffff;
   --sp-surface-low: #f1f5f9;
   --sp-border: #e2e8f0;
@@ -1394,7 +1394,7 @@ body.oled-mode .speaker-header {
 }
 
 body.light-mode .speaker-header {
-  background: rgba(248, 250, 252, 0.92);
+  background: rgba(255, 255, 255, 0.94);
 }
 
 .speaker-header-inner {
@@ -1670,6 +1670,10 @@ body.light-mode .speaker-header {
   padding: 14px;
 }
 
+body.light-mode .speaker-transcript-scroll {
+  background: #f8fafc;
+}
+
 body.light-mode .speaker-page .subtitle-item {
   background: #ffffff;
   border-color: var(--sp-border);
@@ -1750,6 +1754,11 @@ body.light-mode .speaker-page .btn-ghost:hover:not(:disabled) {
   align-items: center;
   text-align: center;
   gap: 12px;
+}
+
+.speaker-right-col:has(> :only-child) .speaker-qr-card {
+  flex: 1;
+  justify-content: space-between;
 }
 
 .speaker-code-badge {
