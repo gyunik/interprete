@@ -8,7 +8,7 @@ tags: [roadmap, backlog]
 Volver a [[00 - Inicio]].
 
 ## En curso / Planificado
-- [x] Implementar grabación de audio con retención de 7 días en R2 ([[Grabación de audio R2]]) *(falta cargar vars en Render y deploy)*
+- [x] Implementar grabación de audio con retención de 7 días en R2 ([[Grabación de audio R2]])
 - [ ] Definir exportación de charlas y Q&A a Markdown para Obsidian ([[Integración con Obsidian]])
 
 ## Ideas futuras

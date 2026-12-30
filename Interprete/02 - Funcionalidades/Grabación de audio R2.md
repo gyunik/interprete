@@ -9,7 +9,7 @@ tags: [audio, r2, render, almacenamiento]
 
 Volver a [[00 - Inicio]].
 
-Basado en `AUDIO_R2_PLAN.md` en la raíz del repositorio. **Estado: implementado en código** (falta cargar variables en Render y hacer deploy).
+Basado en `AUDIO_R2_PLAN.md` en la raíz del repositorio. **Estado: implementado y desplegado en producción** (Render + Cloudflare R2 configurados, incluyendo persistencia de audios de preguntas por voz).
 
 ## Cómo quedó implementado
 
