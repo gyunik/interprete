@@ -63,6 +63,10 @@ function recordingKey(roomId: string): string {
   return `recordings/${roomId.toUpperCase()}`;
 }
 
+function questionAudioKey(roomId: string, questionId: string): string {
+  return `question-audios/${roomId.toUpperCase()}/${questionId}`;
+}
+
 export async function saveRoomSnapshotToR2(room: Room): Promise<void> {
   const client = getClient();
   if (!client) return;
@@ -169,6 +173,51 @@ export async function getRecordingStreamFromR2(
   } catch (err) {
     if (isNotFoundError(err)) return null;
     throw err;
+  }
+}
+
+export async function uploadQuestionAudioToR2(
+  roomId: string,
+  questionId: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<void> {
+  const client = getClient();
+  if (!client) return;
+  await client.send(
+    new PutObjectCommand({
+      Bucket: getBucket(),
+      Key: questionAudioKey(roomId, questionId),
+      Body: buffer,
+      ContentLength: buffer.length,
+      ContentType: contentType || 'audio/webm',
+    })
+  );
+}
+
+export async function getQuestionAudioFromR2(
+  roomId: string,
+  questionId: string
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  const client = getClient();
+  if (!client) return null;
+  try {
+    const res = await client.send(
+      new GetObjectCommand({
+        Bucket: getBucket(),
+        Key: questionAudioKey(roomId, questionId),
+      })
+    );
+    if (!res.Body) return null;
+    const bytes = await res.Body.transformToByteArray();
+    return {
+      buffer: Buffer.from(bytes),
+      contentType: res.ContentType || 'audio/webm',
+    };
+  } catch (err) {
+    if (isNotFoundError(err)) return null;
+    console.error('Error loading question audio from R2:', err);
+    return null;
   }
 }
 

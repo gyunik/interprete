@@ -455,6 +455,8 @@ app.post(
         return;
       }
 
+      await roomStore.persistQuestionAudioToR2(roomId, saved.id);
+
       io.to(roomId).emit('unanswered-added', saved);
       res.status(201).json({ item: saved });
     } catch (err) {
@@ -500,16 +502,24 @@ app.patch('/api/rooms/:id/questions/:qid', async (req, res) => {
   res.json({ item: updated });
 });
 
-app.get('/api/rooms/:id/questions/:qid/audio', (req, res) => {
-  const audio = roomStore.getQuestionAudio(req.params.id, req.params.qid);
-  if (!audio) {
-    res.status(404).json({ error: 'Audio de pregunta no disponible' });
-    return;
+app.get('/api/rooms/:id/questions/:qid/audio', async (req, res) => {
+  try {
+    const audio = await roomStore.getQuestionAudioOrLoadFromR2(
+      req.params.id,
+      req.params.qid
+    );
+    if (!audio) {
+      res.status(404).json({ error: 'Audio de pregunta no disponible' });
+      return;
+    }
+    res.setHeader('Content-Type', audio.mimeType);
+    res.setHeader('Content-Length', String(audio.buffer.length));
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(audio.buffer);
+  } catch (err) {
+    console.error('Error serving question audio:', err);
+    res.status(500).json({ error: 'Error al recuperar el audio de la pregunta' });
   }
-  res.setHeader('Content-Type', audio.mimeType);
-  res.setHeader('Content-Length', String(audio.buffer.length));
-  res.setHeader('Cache-Control', 'private, max-age=3600');
-  res.send(audio.buffer);
 });
 
 app.post(

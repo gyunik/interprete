@@ -2,14 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
+  getQuestionAudioFromR2,
   isR2Configured,
   loadRoomSnapshotFromR2,
   saveRoomSnapshotToR2,
+  uploadQuestionAudioToR2,
 } from './r2Storage.js';
 import { Room, TranscriptSegment, UnansweredQuestion } from './types.js';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'rooms.json');
+const QUESTION_AUDIO_DIR = path.join(DATA_DIR, 'question-audios');
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -319,10 +322,12 @@ class RoomStore {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const hasAudio = Boolean(options?.audioBuffer && options.audioBuffer.length > 0);
     if (hasAudio && options?.audioBuffer) {
+      const mimeType = options.audioMimeType || 'audio/webm';
       this.questionAudios.set(`${room.id}:${id}`, {
         buffer: options.audioBuffer,
-        mimeType: options.audioMimeType || 'audio/webm',
+        mimeType,
       });
+      this.saveQuestionAudioToDisk(room.id, id, options.audioBuffer, mimeType);
     }
     const item: UnansweredQuestion = {
       id,
@@ -355,11 +360,99 @@ class RoomStore {
     return item;
   }
 
+  private getQuestionAudioDiskPaths(roomId: string, questionId: string) {
+    const safeRoom = roomId.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    const safeQid = questionId.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+    const base = `${safeRoom}_${safeQid}`;
+    return {
+      dataPath: path.join(QUESTION_AUDIO_DIR, `${base}.bin`),
+      metaPath: path.join(QUESTION_AUDIO_DIR, `${base}.json`),
+    };
+  }
+
+  private saveQuestionAudioToDisk(
+    roomId: string,
+    questionId: string,
+    buffer: Buffer,
+    mimeType: string
+  ): void {
+    try {
+      if (!fs.existsSync(QUESTION_AUDIO_DIR)) {
+        fs.mkdirSync(QUESTION_AUDIO_DIR, { recursive: true });
+      }
+      const { dataPath, metaPath } = this.getQuestionAudioDiskPaths(roomId, questionId);
+      fs.writeFileSync(dataPath, buffer);
+      fs.writeFileSync(metaPath, JSON.stringify({ mimeType }), 'utf-8');
+    } catch (err) {
+      console.error('Error saving question audio to disk:', err);
+    }
+  }
+
+  private loadQuestionAudioFromDisk(
+    roomId: string,
+    questionId: string
+  ): { buffer: Buffer; mimeType: string } | undefined {
+    try {
+      const { dataPath, metaPath } = this.getQuestionAudioDiskPaths(roomId, questionId);
+      if (!fs.existsSync(dataPath)) return undefined;
+      const buffer = fs.readFileSync(dataPath);
+      let mimeType = 'audio/webm';
+      if (fs.existsSync(metaPath)) {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as { mimeType?: string };
+        if (meta.mimeType) mimeType = meta.mimeType;
+      }
+      return { buffer, mimeType };
+    } catch (err) {
+      console.error('Error loading question audio from disk:', err);
+      return undefined;
+    }
+  }
+
+  async persistQuestionAudioToR2(roomId: string, questionId: string): Promise<void> {
+    if (!isR2Configured()) return;
+    const normalizedRoomId = roomId.trim().toUpperCase();
+    const audio = this.questionAudios.get(`${normalizedRoomId}:${questionId}`);
+    if (!audio) return;
+    try {
+      await uploadQuestionAudioToR2(normalizedRoomId, questionId, audio.buffer, audio.mimeType);
+    } catch (err) {
+      console.error(`Error uploading question audio ${normalizedRoomId}:${questionId} to R2:`, err);
+    }
+  }
+
   getQuestionAudio(
     roomId: string,
     questionId: string
   ): { buffer: Buffer; mimeType: string } | undefined {
-    return this.questionAudios.get(`${roomId.trim().toUpperCase()}:${questionId}`);
+    const normalizedRoomId = roomId.trim().toUpperCase();
+    const key = `${normalizedRoomId}:${questionId}`;
+    const cached = this.questionAudios.get(key);
+    if (cached) return cached;
+
+    const fromDisk = this.loadQuestionAudioFromDisk(normalizedRoomId, questionId);
+    if (fromDisk) {
+      this.questionAudios.set(key, fromDisk);
+      return fromDisk;
+    }
+    return undefined;
+  }
+
+  async getQuestionAudioOrLoadFromR2(
+    roomId: string,
+    questionId: string
+  ): Promise<{ buffer: Buffer; mimeType: string } | undefined> {
+    const local = this.getQuestionAudio(roomId, questionId);
+    if (local) return local;
+
+    if (!isR2Configured()) return undefined;
+    const normalizedRoomId = roomId.trim().toUpperCase();
+    const fromR2 = await getQuestionAudioFromR2(normalizedRoomId, questionId);
+    if (!fromR2) return undefined;
+
+    const entry = { buffer: fromR2.buffer, mimeType: fromR2.contentType };
+    this.questionAudios.set(`${normalizedRoomId}:${questionId}`, entry);
+    this.saveQuestionAudioToDisk(normalizedRoomId, questionId, entry.buffer, entry.mimeType);
+    return entry;
   }
 }
 
