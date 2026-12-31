@@ -4,10 +4,12 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Check,
   Clock,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   HelpCircle,
   Loader2,
@@ -31,9 +33,12 @@ import { ThemeToggle } from '../components/ThemeToggle';
 import { getSocket } from '../socket';
 import { RTC_CONFIG } from '../webrtc';
 import {
+  buildObsidianFileName,
+  buildObsidianMarkdown,
   buildTranscriptMarkdown,
   downloadMarkdownFile,
   exportTalkAsPdf,
+  openTalkInObsidian,
 } from '../exportTalk';
 import {
   getLanguageOption,
@@ -1041,6 +1046,25 @@ export function SpeakerPage() {
     });
   }
 
+  function handleDownloadObsidian() {
+    if (!room) return;
+    const content = buildObsidianMarkdown({
+      room,
+      language: room.sourceLanguage,
+      summaryText: room.summaries?.[room.sourceLanguage],
+    });
+    downloadMarkdownFile(`${buildObsidianFileName(room)}.md`, content);
+  }
+
+  function handleOpenInObsidian() {
+    if (!room) return;
+    openTalkInObsidian({
+      room,
+      language: room.sourceLanguage,
+      summaryText: room.summaries?.[room.sourceLanguage],
+    });
+  }
+
   const shareUrl = `${selectedOrigin}/room/${normalizedId}`;
 
   async function copyLink() {
@@ -1230,6 +1254,22 @@ export function SpeakerPage() {
                   title="Exportar documento profesional en PDF"
                 >
                   <FileText size={14} /> PDF
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  style={{ padding: '7px 11px', fontSize: '0.82rem' }}
+                  onClick={handleDownloadObsidian}
+                  title="Descargar nota Markdown para Obsidian (Plantilla Charla)"
+                >
+                  <BookOpen size={14} /> Obsidian .md
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  style={{ padding: '7px 11px', fontSize: '0.82rem' }}
+                  onClick={handleOpenInObsidian}
+                  title="Abrir o crear esta charla directamente en Obsidian"
+                >
+                  <ExternalLink size={14} /> Obsidian
                 </button>
               </>
             )}

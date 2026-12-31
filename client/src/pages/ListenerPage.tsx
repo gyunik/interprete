@@ -1,6 +1,8 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  BookOpen,
+  ExternalLink,
   FileText,
   MessageSquareText,
   Send,
@@ -34,9 +36,13 @@ import { RTC_CONFIG } from '../webrtc';
 import { SimpleMarkdown } from '../components/SimpleMarkdown';
 import { isTtsSupported, LiveSpeechQueue } from '../tts';
 import {
+  buildObsidianFileName,
+  buildObsidianMarkdown,
   buildTranscriptMarkdown,
   downloadMarkdownFile,
   exportTalkAsPdf,
+  openTalkInObsidian,
+  QaPair,
 } from '../exportTalk';
 import {
   getLanguageOption,
@@ -627,6 +633,42 @@ export function ListenerPage() {
       language,
       includeOriginal: showOriginal,
       summaryText: summaryText || room.summaries?.[language],
+    });
+  }
+
+  function collectQaPairs(): QaPair[] {
+    const pairs: QaPair[] = [];
+    for (let i = 0; i < messages.length; i += 1) {
+      const current = messages[i];
+      const next = messages[i + 1];
+      if (current.role === 'user' && next?.role === 'assistant') {
+        pairs.push({ question: current.text, answer: next.text });
+        i += 1;
+      }
+    }
+    return pairs;
+  }
+
+  function handleDownloadObsidian() {
+    if (!room || room.segments.length === 0) return;
+    const content = buildObsidianMarkdown({
+      room,
+      language,
+      includeOriginal: showOriginal,
+      summaryText: summaryText || room.summaries?.[language],
+      qaPairs: collectQaPairs(),
+    });
+    downloadMarkdownFile(`${buildObsidianFileName(room)}.md`, content);
+  }
+
+  function handleOpenInObsidian() {
+    if (!room || room.segments.length === 0) return;
+    openTalkInObsidian({
+      room,
+      language,
+      includeOriginal: showOriginal,
+      summaryText: summaryText || room.summaries?.[language],
+      qaPairs: collectQaPairs(),
     });
   }
 
@@ -1278,6 +1320,22 @@ export function ListenerPage() {
                     title="Exportar transcripción y resumen en PDF"
                   >
                     <FileText size={13} /> Exportar PDF
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                    onClick={handleDownloadObsidian}
+                    title="Descargar nota Markdown para Obsidian (Plantilla Charla)"
+                  >
+                    <BookOpen size={13} /> Obsidian .md
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                    onClick={handleOpenInObsidian}
+                    title="Abrir o crear esta charla directamente en Obsidian"
+                  >
+                    <ExternalLink size={13} /> Abrir en Obsidian
                   </button>
                 </div>
               )}

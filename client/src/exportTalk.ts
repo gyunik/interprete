@@ -1,5 +1,14 @@
 import { getLanguageOption, Room } from './types';
 
+export interface QaPair {
+  question: string;
+  answer: string;
+}
+
+const OBSIDIAN_DEFAULT_VAULT = 'Interprete';
+const OBSIDIAN_CHARLAS_FOLDER = '04 - Charlas';
+const OBSIDIAN_URI_MAX_LENGTH = 7500;
+
 function formatOffset(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
   const min = Math.floor(totalSec / 60)
@@ -7,6 +16,26 @@ function formatOffset(ms: number): string {
     .padStart(2, '0');
   const sec = (totalSec % 60).toString().padStart(2, '0');
   return `${min}:${sec}`;
+}
+
+function formatIsoDate(timestamp: number): string {
+  const d = new Date(timestamp);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function escapeYamlString(raw: string): string {
+  return raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ').trim();
+}
+
+function sanitizeObsidianFileName(raw: string): string {
+  return raw
+    .replace(/[\\/:*?"<>|#^\[\]]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
 }
 
 function escapeHtml(raw: string): string {
@@ -112,6 +141,155 @@ export function buildTranscriptMarkdown(params: {
   }
 
   return `${lines.join('\n')}\n`;
+}
+
+export function buildObsidianFileName(room: Room): string {
+  const dateStr = formatIsoDate(room.startedAt || room.createdAt);
+  const safeTitle = sanitizeObsidianFileName(room.title) || `Charla ${room.id}`;
+  return `${dateStr} - ${safeTitle}`;
+}
+
+/**
+ * Generates a Markdown note compatible with `Interprete/99 - Plantillas/Plantilla Charla.md`.
+ */
+export function buildObsidianMarkdown(params: {
+  room: Room;
+  language: string;
+  includeOriginal?: boolean;
+  summaryText?: string;
+  qaPairs?: QaPair[];
+  eventName?: string;
+}): string {
+  const {
+    room,
+    language,
+    includeOriginal = false,
+    summaryText,
+    qaPairs = [],
+    eventName = '',
+  } = params;
+
+  const dateStr = formatIsoDate(room.startedAt || room.createdAt);
+  const isTranslated = language !== room.sourceLanguage;
+  const langName = getLanguageOption(language).name;
+
+  const lines: string[] = [
+    '---',
+    'tipo: charla',
+    `fecha: ${dateStr}`,
+    `evento: "${escapeYamlString(eventName)}"`,
+    `orador: "${escapeYamlString(room.speakerName)}"`,
+    `idioma_origen: ${room.sourceLanguage}`,
+    `idioma_nota: ${language}`,
+    `sala: ${room.id}`,
+    'tags: [charla]',
+    '---',
+    '',
+    `# ${room.title}`,
+    '',
+    `- **Orador:** ${room.speakerName}`,
+    `- **Idioma:** ${langName}`,
+    `- **Código de sala:** ${room.id}`,
+  ];
+
+  if (room.scheduledStart) {
+    lines.push(`- **Inicio programado:** ${room.scheduledStart} hs`);
+  }
+
+  lines.push('', '## Resumen', '');
+  if (summaryText?.trim()) {
+    lines.push(summaryText.trim());
+  } else {
+    lines.push('- *Resumen no generado aún.*');
+  }
+
+  lines.push('', '## Preguntas y Respuestas (Q&A)', '');
+  if (qaPairs.length > 0) {
+    for (const pair of qaPairs) {
+      lines.push(`- **Pregunta:** ${pair.question.trim()}`);
+      lines.push(`  - **Respuesta:** ${pair.answer.trim().replace(/\r?\n/g, ' ')}`);
+    }
+  } else {
+    lines.push('- *Sin consultas registradas en el chat.*');
+  }
+
+  lines.push('', '## Preguntas pendientes para el orador', '');
+  if (room.unansweredQuestions.length > 0) {
+    for (const q of room.unansweredQuestions) {
+      const check = q.answered ? 'x' : ' ';
+      const author = q.authorName ? ` *(${q.authorName})*` : '';
+      lines.push(`- [${check}] ${q.question}${author}`);
+      if (q.originalQuestion && q.originalQuestion !== q.question) {
+        lines.push(`  - *Original:* ${q.originalQuestion}`);
+      }
+    }
+  } else {
+    lines.push('- *Sin preguntas pendientes.*');
+  }
+
+  lines.push('', '## Transcripción', '');
+  if (room.segments.length > 0) {
+    for (const seg of room.segments) {
+      const text = seg.translations[language] || seg.text;
+      lines.push(`**[${formatOffset(seg.offsetMs)}]** ${text}`);
+      if (includeOriginal && isTranslated && seg.translations[language]) {
+        lines.push(`> *Original:* ${seg.text}`);
+      }
+    }
+  } else {
+    lines.push('> *Sin segmentos registrados.*');
+  }
+
+  return `${lines.join('\n')}\n`;
+}
+
+export function buildObsidianUri(params: {
+  filePath: string;
+  content: string;
+  vault?: string;
+}): { uri: string; exceedsLimit: boolean } {
+  const vault = params.vault?.trim() || OBSIDIAN_DEFAULT_VAULT;
+  const uri = `obsidian://new?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(
+    params.filePath
+  )}&content=${encodeURIComponent(params.content)}`;
+  return {
+    uri,
+    exceedsLimit: uri.length > OBSIDIAN_URI_MAX_LENGTH,
+  };
+}
+
+/**
+ * Opens the talk note directly in Obsidian via `obsidian://new` when within URL limits,
+ * or falls back to downloading the `.md` file when the transcript is too long for a URI.
+ */
+export function openTalkInObsidian(params: {
+  room: Room;
+  language: string;
+  includeOriginal?: boolean;
+  summaryText?: string;
+  qaPairs?: QaPair[];
+  vault?: string;
+}): 'opened' | 'downloaded' {
+  const fileName = buildObsidianFileName(params.room);
+  const content = buildObsidianMarkdown(params);
+  const { uri, exceedsLimit } = buildObsidianUri({
+    vault: params.vault,
+    filePath: `${OBSIDIAN_CHARLAS_FOLDER}/${fileName}`,
+    content,
+  });
+
+  if (exceedsLimit) {
+    downloadMarkdownFile(`${fileName}.md`, content);
+    return 'downloaded';
+  }
+
+  const a = document.createElement('a');
+  a.href = uri;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  return 'opened';
 }
 
 export function exportTalkAsPdf(params: {

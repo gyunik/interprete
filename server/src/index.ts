@@ -25,6 +25,7 @@ import {
   uploadRecordingToR2,
 } from './r2Storage.js';
 import { Room, SUPPORTED_LANGUAGES } from './types.js';
+import { saveTalkToObsidianDir } from './obsidianExport.js';
 
 const PORT = Number(process.env.PORT || 3001);
 const MAX_VIDEO_WATCHERS = Number(process.env.MAX_VIDEO_WATCHERS || 5);
@@ -307,6 +308,11 @@ app.post('/api/rooms/:id/summary', async (req, res) => {
   try {
     const summary = await generateTalkSummary(room, targetLang);
     roomStore.saveSummary(room.id, targetLang, summary);
+    if (room.status === 'ended' && targetLang === room.sourceLanguage) {
+      saveTalkToObsidianDir(room).catch((err) => {
+        console.error('Error updating Obsidian note after summary:', err);
+      });
+    }
     res.json({ summary, language: targetLang });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Error generando resumen';
@@ -935,6 +941,10 @@ io.on('connection', (socket) => {
         });
       }
       io.to(roomId).emit('talk-ended', { endedAt: room.endedAt });
+
+      saveTalkToObsidianDir(room).catch((err) => {
+        console.error('Error saving talk to OBSIDIAN_CHARLAS_DIR:', err);
+      });
 
       // Fallback finalization if speaker tab disconnects before /audio-finalize arrives
       if (!audioFallbackTimers.has(roomId)) {
