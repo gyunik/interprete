@@ -166,7 +166,7 @@ export function buildObsidianMarkdown(params: {
     includeOriginal = false,
     summaryText,
     qaPairs = [],
-    eventName = '',
+    eventName = room.eventName || '',
   } = params;
 
   const dateStr = formatIsoDate(room.startedAt || room.createdAt);
@@ -188,6 +188,7 @@ export function buildObsidianMarkdown(params: {
     `# ${room.title}`,
     '',
     `- **Orador:** ${room.speakerName}`,
+    ...(eventName.trim() ? [`- **Evento:** ${eventName.trim()}`] : []),
     `- **Idioma:** ${langName}`,
     `- **Código de sala:** ${room.id}`,
   ];

@@ -36,12 +36,13 @@ export function buildServerObsidianMarkdown(room: Room): string {
   const dateStr = formatIsoDate(room.startedAt || room.createdAt);
   const langName = getLanguageName(lang);
   const summaryText = room.summaries?.[lang]?.trim();
+  const eventName = room.eventName?.trim() || '';
 
   const lines: string[] = [
     '---',
     'tipo: charla',
     `fecha: ${dateStr}`,
-    'evento: ""',
+    `evento: "${escapeYamlString(eventName)}"`,
     `orador: "${escapeYamlString(room.speakerName)}"`,
     `idioma_origen: ${room.sourceLanguage}`,
     `sala: ${room.id}`,
@@ -51,6 +52,7 @@ export function buildServerObsidianMarkdown(room: Room): string {
     `# ${room.title}`,
     '',
     `- **Orador:** ${room.speakerName}`,
+    ...(eventName ? [`- **Evento:** ${eventName}`] : []),
     `- **Idioma:** ${langName}`,
     `- **Código de sala:** ${room.id}`,
   ];

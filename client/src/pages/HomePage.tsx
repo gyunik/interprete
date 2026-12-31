@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Mic,
   QrCode,
@@ -10,15 +10,19 @@ import {
   Clock,
   X,
   Volume2,
+  Calendar,
+  History,
+  RefreshCw,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { ThemeToggle } from '../components/ThemeToggle';
-import { SUPPORTED_LANGUAGES } from '../types';
+import { getLanguageOption, RoomHistoryItem, SUPPORTED_LANGUAGES } from '../types';
 
 export function HomePage() {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
   const [speakerName, setSpeakerName] = useState('');
+  const [eventName, setEventName] = useState('');
   const [sourceLanguage, setSourceLanguage] = useState('es');
   const [scheduledStart, setScheduledStart] = useState('');
   const [glossary, setGlossary] = useState('');
@@ -33,15 +37,66 @@ export function HomePage() {
 
   const [joinCode, setJoinCode] = useState('');
 
+  const [historyRooms, setHistoryRooms] = useState<RoomHistoryItem[]>([]);
+  const [historyEvents, setHistoryEvents] = useState<string[]>([]);
+  const [selectedEventFilter, setSelectedEventFilter] = useState<string>('all');
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyLocked, setHistoryLocked] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+
+  const fetchHistory = useCallback(
+    async (codeOverride?: string) => {
+      setLoadingHistory(true);
+      setHistoryError('');
+      try {
+        const effectiveCode = (codeOverride ?? organizerCode).trim();
+        const headers: Record<string, string> = {};
+        if (effectiveCode) {
+          headers['x-organizer-code'] = effectiveCode;
+        }
+        const res = await fetch('/api/rooms', { headers });
+        if (res.status === 403) {
+          setHistoryLocked(true);
+          setHistoryRooms([]);
+          setHistoryEvents([]);
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'No se pudo cargar el historial');
+        }
+        setHistoryLocked(false);
+        setHistoryRooms(Array.isArray(data.rooms) ? data.rooms : []);
+        setHistoryEvents(Array.isArray(data.events) ? data.events : []);
+      } catch (err) {
+        setHistoryError(
+          err instanceof Error ? err.message : 'Error cargando historial'
+        );
+      } finally {
+        setLoadingHistory(false);
+      }
+    },
+    [organizerCode]
+  );
+
   useEffect(() => {
+    const savedOrgCode = (localStorage.getItem('interprete_organizer_code') || '').trim();
     fetch('/api/health')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
+        const reqOrg = Boolean(data?.requiresOrganizerCode);
         if (data && typeof data.requiresOrganizerCode === 'boolean') {
-          setRequiresOrganizerCode(data.requiresOrganizerCode);
+          setRequiresOrganizerCode(reqOrg);
+        }
+        if (!reqOrg || savedOrgCode) {
+          fetchHistory(savedOrgCode);
+        } else {
+          setHistoryLocked(true);
         }
       })
       .catch(() => {});
+    // Run only on initial mount; subsequent loads are triggered explicitly
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -113,6 +168,7 @@ export function HomePage() {
         body: JSON.stringify({
           title: title.trim() || 'Charla en vivo',
           speakerName: speakerName.trim() || 'Orador',
+          eventName: eventName.trim() || undefined,
           sourceLanguage,
           scheduledStart: scheduledStart.trim() || undefined,
           glossary: glossary.trim() || undefined,
@@ -348,7 +404,26 @@ export function HomePage() {
                     </select>
                   </div>
 
-                  <div className={`home-field ${requiresOrganizerCode ? 'home-col-6' : 'home-col-12'}`}>
+                  <div className="home-field home-col-6">
+                    <label htmlFor="speaker-event">Evento (opcional)</label>
+                    <input
+                      id="speaker-event"
+                      className="home-input"
+                      list="home-events-datalist"
+                      placeholder="Ej: Nerdearla 2026"
+                      value={eventName}
+                      onChange={(e) => setEventName(e.target.value)}
+                    />
+                    {historyEvents.length > 0 && (
+                      <datalist id="home-events-datalist">
+                        {historyEvents.map((ev) => (
+                          <option key={ev} value={ev} />
+                        ))}
+                      </datalist>
+                    )}
+                  </div>
+
+                  <div className="home-field home-col-6">
                     <label htmlFor="speaker-glossary">Glosario / nombres clave (opcional)</label>
                     <input
                       id="speaker-glossary"
@@ -360,7 +435,7 @@ export function HomePage() {
                   </div>
 
                   {requiresOrganizerCode && (
-                    <div className="home-field home-col-6">
+                    <div className="home-field home-col-12">
                       <label htmlFor="speaker-org-code">Código de organizador</label>
                       <input
                         id="speaker-org-code"
@@ -440,9 +515,188 @@ export function HomePage() {
           </div>
         </section>
 
-        {/* Sección inferior: 3 capacidades + vista previa conceptual */}
+        {/* Sección inferior: Historial por evento + 3 capacidades + vista previa conceptual */}
         <section className="home-showcase-section">
           <div className="home-container home-showcase-inner">
+            {(historyRooms.length > 0 || historyLocked || loadingHistory) && (
+              <div className="home-history-block">
+                <div className="home-history-header">
+                  <div className="home-history-title-wrap">
+                    <div className="home-icon-box home-icon-sm home-icon-primary">
+                      <History size={18} />
+                    </div>
+                    <div>
+                      <h2>Registro histórico de charlas</h2>
+                      <p>Consultá charlas anteriores y filtralas por evento</p>
+                    </div>
+                  </div>
+
+                  {!historyLocked && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary home-btn-sm"
+                      onClick={() => fetchHistory()}
+                      disabled={loadingHistory}
+                    >
+                      <RefreshCw size={14} className={loadingHistory ? 'spin' : ''} />
+                      <span>{loadingHistory ? 'Actualizando...' : 'Actualizar'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {historyLocked ? (
+                  <form
+                    className="home-history-unlock"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (organizerCode.trim()) {
+                        localStorage.setItem('interprete_organizer_code', organizerCode.trim());
+                      }
+                      fetchHistory(organizerCode);
+                    }}
+                  >
+                    <input
+                      type="password"
+                      className="home-input"
+                      placeholder="Código de organizador para ver el historial"
+                      value={organizerCode}
+                      onChange={(e) => setOrganizerCode(e.target.value)}
+                      autoComplete="off"
+                    />
+                    <button type="submit" className="btn btn-secondary home-btn-sm">
+                      Ver historial
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    {historyError && (
+                      <div className="home-form-error" role="alert">
+                        {historyError}
+                      </div>
+                    )}
+
+                    <div className="home-event-pills" role="tablist" aria-label="Filtrar por evento">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={selectedEventFilter === 'all'}
+                        className={`home-event-pill ${selectedEventFilter === 'all' ? 'active' : ''}`}
+                        onClick={() => setSelectedEventFilter('all')}
+                      >
+                        Todos ({historyRooms.length})
+                      </button>
+                      {historyEvents.map((ev) => {
+                        const count = historyRooms.filter(
+                          (r) => (r.eventName || '').toLowerCase() === ev.toLowerCase()
+                        ).length;
+                        return (
+                          <button
+                            key={ev}
+                            type="button"
+                            role="tab"
+                            aria-selected={selectedEventFilter === ev}
+                            className={`home-event-pill ${selectedEventFilter === ev ? 'active' : ''}`}
+                            onClick={() => setSelectedEventFilter(ev)}
+                          >
+                            <Calendar size={13} />
+                            <span>{ev} ({count})</span>
+                          </button>
+                        );
+                      })}
+                      {historyRooms.some((r) => !r.eventName) && (
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={selectedEventFilter === '__none__'}
+                          className={`home-event-pill ${selectedEventFilter === '__none__' ? 'active' : ''}`}
+                          onClick={() => setSelectedEventFilter('__none__')}
+                        >
+                          Sin evento ({historyRooms.filter((r) => !r.eventName).length})
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="home-history-grid">
+                      {historyRooms
+                        .filter((r) => {
+                          if (selectedEventFilter === 'all') return true;
+                          if (selectedEventFilter === '__none__') return !r.eventName;
+                          return (r.eventName || '').toLowerCase() === selectedEventFilter.toLowerCase();
+                        })
+                        .map((item) => {
+                          const hasSpeakerToken = Boolean(
+                            localStorage.getItem(`interprete_speaker_token_${item.id}`)
+                          );
+                          const dateText = new Date(
+                            item.startedAt || item.createdAt
+                          ).toLocaleDateString('es-AR', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          });
+                          const statusLabel =
+                            item.status === 'live'
+                              ? 'En vivo'
+                              : item.status === 'ended'
+                                ? 'Finalizada'
+                                : 'En espera';
+
+                          return (
+                            <article key={item.id} className="home-history-card">
+                              <div className="home-history-card-top">
+                                <span className={`home-history-status status-${item.status}`}>
+                                  {statusLabel}
+                                </span>
+                                <span className="home-code-badge">{item.id}</span>
+                              </div>
+
+                              <div className="home-history-card-body">
+                                <h3>{item.title}</h3>
+                                <p className="home-history-meta">
+                                  {item.speakerName} · {getLanguageOption(item.sourceLanguage).name} · {dateText}
+                                </p>
+                                <div className="home-history-tags">
+                                  {item.eventName && (
+                                    <span className="home-history-event-badge">
+                                      <Calendar size={12} /> {item.eventName}
+                                    </span>
+                                  )}
+                                  <span className="home-history-stat">
+                                    {item.segmentCount} seg.
+                                  </span>
+                                  {item.hasAudio && (
+                                    <span className="home-history-stat">
+                                      <Volume2 size={12} /> Audio
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="home-history-actions">
+                                <Link
+                                  to={`/room/${item.id}`}
+                                  className="btn btn-secondary home-btn-sm"
+                                >
+                                  Abrir charla
+                                </Link>
+                                {hasSpeakerToken && (
+                                  <Link
+                                    to={`/speaker/${item.id}`}
+                                    className="btn btn-ghost home-btn-sm"
+                                  >
+                                    Panel orador
+                                  </Link>
+                                )}
+                              </div>
+                            </article>
+                          );
+                        })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="home-features-grid">
               <article className="home-feature-card">
                 <div className="home-icon-box home-icon-sm home-icon-primary">

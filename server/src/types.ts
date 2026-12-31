@@ -23,6 +23,7 @@ export interface Room {
   id: string;
   title: string;
   speakerName: string;
+  eventName?: string;
   sourceLanguage: string;
   scheduledStart?: string;
   glossary?: string;

@@ -173,6 +173,7 @@ app.post('/api/rooms', (req, res) => {
   const {
     title,
     speakerName,
+    eventName,
     sourceLanguage,
     scheduledStart,
     glossary,
@@ -180,6 +181,7 @@ app.post('/api/rooms', (req, res) => {
   } = req.body as {
     title?: string;
     speakerName?: string;
+    eventName?: string;
     sourceLanguage?: string;
     scheduledStart?: string;
     glossary?: string;
@@ -200,6 +202,7 @@ app.post('/api/rooms', (req, res) => {
   const room = roomStore.createRoom({
     title: title || 'Charla en vivo',
     speakerName: speakerName || 'Orador',
+    eventName,
     sourceLanguage: sourceLanguage || 'es',
     scheduledStart,
     glossary,
@@ -208,6 +211,34 @@ app.post('/api/rooms', (req, res) => {
     room: roomStore.toPublicRoom(room),
     speakerToken: room.speakerToken,
   });
+});
+
+app.get('/api/rooms', async (req, res) => {
+  const providedCode =
+    (typeof req.headers['x-organizer-code'] === 'string'
+      ? req.headers['x-organizer-code'].trim()
+      : '') ||
+    (typeof req.query.organizerCode === 'string'
+      ? req.query.organizerCode.trim()
+      : '');
+
+  if (ORGANIZER_ACCESS_CODE && providedCode !== ORGANIZER_ACCESS_CODE) {
+    res.status(403).json({
+      error: 'Ingresá el código de organizador para ver el historial de salas.',
+    });
+    return;
+  }
+
+  const eventFilter =
+    typeof req.query.event === 'string' ? req.query.event.trim() : undefined;
+
+  try {
+    const result = await roomStore.listRoomsIncludingR2(eventFilter);
+    res.json(result);
+  } catch (err) {
+    console.error('Error listing rooms:', err);
+    res.status(500).json({ error: 'No se pudo cargar el historial de charlas.' });
+  }
 });
 
 app.get('/api/rooms/:id', async (req, res) => {

@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import {
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -100,6 +101,38 @@ export async function loadRoomSnapshotFromR2(
     console.error('Error loading room snapshot from R2:', err);
     return null;
   }
+}
+
+export async function listRoomIdsFromR2(): Promise<string[]> {
+  const client = getClient();
+  if (!client) return [];
+
+  const ids: string[] = [];
+  let continuationToken: string | undefined;
+
+  try {
+    do {
+      const res = await client.send(
+        new ListObjectsV2Command({
+          Bucket: getBucket(),
+          Prefix: 'rooms/',
+          ContinuationToken: continuationToken,
+        })
+      );
+      for (const obj of res.Contents ?? []) {
+        const key = obj.Key || '';
+        const match = /^rooms\/([A-Z0-9]+)\.json$/i.exec(key);
+        if (match) {
+          ids.push(match[1].toUpperCase());
+        }
+      }
+      continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+    } while (continuationToken && ids.length < 500);
+  } catch (err) {
+    console.error('Error listing room snapshots from R2:', err);
+  }
+
+  return ids;
 }
 
 export async function uploadRecordingToR2(

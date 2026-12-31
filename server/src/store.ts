@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import {
   getQuestionAudioFromR2,
   isR2Configured,
+  listRoomIdsFromR2,
   loadRoomSnapshotFromR2,
   saveRoomSnapshotToR2,
   uploadQuestionAudioToR2,
@@ -99,6 +100,7 @@ class RoomStore {
   createRoom(params: {
     title: string;
     speakerName: string;
+    eventName?: string;
     sourceLanguage: string;
     scheduledStart?: string;
     glossary?: string;
@@ -112,6 +114,7 @@ class RoomStore {
       id,
       title: params.title.trim() || 'Charla en vivo',
       speakerName: params.speakerName.trim() || 'Orador',
+      eventName: params.eventName?.trim() || undefined,
       sourceLanguage: params.sourceLanguage || 'es',
       scheduledStart: params.scheduledStart?.trim() || undefined,
       glossary: params.glossary?.trim() || undefined,
@@ -134,6 +137,24 @@ class RoomStore {
     return publicRoom;
   }
 
+  toRoomHistoryItem(room: Room) {
+    return {
+      id: room.id,
+      title: room.title,
+      speakerName: room.speakerName,
+      eventName: room.eventName,
+      sourceLanguage: room.sourceLanguage,
+      scheduledStart: room.scheduledStart,
+      status: room.status,
+      createdAt: room.createdAt,
+      startedAt: room.startedAt,
+      endedAt: room.endedAt,
+      segmentCount: room.segments.length,
+      unansweredCount: room.unansweredQuestions.filter((q) => !q.answered).length,
+      hasAudio: Boolean(room.hasAudio),
+    };
+  }
+
   isSpeakerAuthorized(roomId: string, token?: string): boolean {
     const room = this.getRoom(roomId);
     if (!room) return false;
@@ -152,10 +173,59 @@ class RoomStore {
 
     const fromR2 = await loadRoomSnapshotFromR2(normalized);
     if (!fromR2) return undefined;
-    return this.restoreRoom(fromR2);
+    return this.restoreRoom(fromR2, { skipR2Sync: true });
   }
 
-  restoreRoom(snapshot: Partial<Room> & { id: string }): Room {
+  async listRoomsIncludingR2(eventFilter?: string): Promise<{
+    rooms: ReturnType<RoomStore['toRoomHistoryItem']>[];
+    events: string[];
+  }> {
+    if (isR2Configured()) {
+      const r2Ids = await listRoomIdsFromR2();
+      const missingIds = r2Ids.filter((id) => !this.rooms.has(id));
+      const batchSize = 5;
+      for (let i = 0; i < missingIds.length; i += batchSize) {
+        const batch = missingIds.slice(i, i + batchSize);
+        const snapshots = await Promise.all(batch.map((id) => loadRoomSnapshotFromR2(id)));
+        for (const snap of snapshots) {
+          if (snap?.id) {
+            this.restoreRoom(snap, { skipR2Sync: true });
+          }
+        }
+      }
+    }
+
+    const allRooms = Array.from(this.rooms.values()).sort(
+      (a, b) => (b.startedAt || b.createdAt) - (a.startedAt || a.createdAt)
+    );
+
+    const eventsSet = new Set<string>();
+    for (const r of allRooms) {
+      const ev = r.eventName?.trim();
+      if (ev) eventsSet.add(ev);
+    }
+    const events = Array.from(eventsSet).sort((a, b) => a.localeCompare(b, 'es'));
+
+    const normalizedFilter = eventFilter?.trim();
+    const filtered = normalizedFilter
+      ? allRooms.filter((r) => {
+          if (normalizedFilter === '__none__') {
+            return !r.eventName?.trim();
+          }
+          return (r.eventName?.trim() || '').toLowerCase() === normalizedFilter.toLowerCase();
+        })
+      : allRooms;
+
+    return {
+      rooms: filtered.map((r) => this.toRoomHistoryItem(r)),
+      events,
+    };
+  }
+
+  restoreRoom(
+    snapshot: Partial<Room> & { id: string },
+    options?: { skipR2Sync?: boolean }
+  ): Room {
     const id = snapshot.id.trim().toUpperCase();
     const existing = this.rooms.get(id);
     if (existing) {
@@ -166,6 +236,10 @@ class RoomStore {
       id,
       title: (snapshot.title || 'Charla en vivo').trim() || 'Charla en vivo',
       speakerName: (snapshot.speakerName || 'Orador').trim() || 'Orador',
+      eventName:
+        typeof snapshot.eventName === 'string' && snapshot.eventName.trim()
+          ? snapshot.eventName.trim()
+          : undefined,
       sourceLanguage: snapshot.sourceLanguage || 'es',
       scheduledStart: snapshot.scheduledStart?.trim() || undefined,
       glossary:
@@ -205,7 +279,9 @@ class RoomStore {
 
     this.rooms.set(id, restored);
     this.saveToDisk();
-    this.scheduleR2Sync(restored, true);
+    if (!options?.skipR2Sync) {
+      this.scheduleR2Sync(restored, true);
+    }
     return restored;
   }
 

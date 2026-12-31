@@ -23,6 +23,7 @@ export interface Room {
   id: string;
   title: string;
   speakerName: string;
+  eventName?: string;
   sourceLanguage: string;
   scheduledStart?: string;
   glossary?: string;
@@ -35,6 +36,22 @@ export interface Room {
   unansweredQuestions: UnansweredQuestion[];
   hasAudio?: boolean;
   audioMimeType?: string;
+}
+
+export interface RoomHistoryItem {
+  id: string;
+  title: string;
+  speakerName: string;
+  eventName?: string;
+  sourceLanguage: string;
+  scheduledStart?: string;
+  status: RoomStatus;
+  createdAt: number;
+  startedAt?: number;
+  endedAt?: number;
+  segmentCount: number;
+  unansweredCount: number;
+  hasAudio?: boolean;
 }
 
 export interface RoomStats {
