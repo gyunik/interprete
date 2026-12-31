@@ -31,7 +31,7 @@ import {
 import { BrandLogo } from '../components/BrandLogo';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { getSocket } from '../socket';
-import { RTC_CONFIG } from '../webrtc';
+import { getRtcConfig } from '../webrtc';
 import {
   buildObsidianFileName,
   buildObsidianMarkdown,
@@ -369,12 +369,13 @@ export function SpeakerPage() {
       const stream = videoStreamRef.current;
       if (!stream || !broadcastCameraRef.current) return;
 
+      const rtcConfig = await getRtcConfig();
       const existing = peerConnectionsRef.current.get(watcherId);
       if (existing) {
         existing.close();
       }
 
-      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const pc = new RTCPeerConnection(rtcConfig);
       peerConnectionsRef.current.set(watcherId, pc);
 
       stream.getTracks().forEach((track) => {

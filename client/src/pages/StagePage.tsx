@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, Maximize2, Minimize2, Monitor, Video, VideoOff } from 'lucide-react';
 import { getSocket } from '../socket';
-import { RTC_CONFIG } from '../webrtc';
+import { getRtcConfig } from '../webrtc';
 import {
   getLanguageOption,
   Room,
@@ -237,8 +237,9 @@ export function StagePage() {
       from: string;
       offer: RTCSessionDescriptionInit;
     }) => {
+      const rtcConfig = await getRtcConfig();
       cleanupPeer();
-      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const pc = new RTCPeerConnection(rtcConfig);
       peerRef.current = pc;
 
       pc.ontrack = (ev) => {

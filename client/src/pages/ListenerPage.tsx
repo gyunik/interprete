@@ -32,7 +32,7 @@ import { BrandLogo } from '../components/BrandLogo';
 import { FlagIcon } from '../components/FlagIcon';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { getSocket } from '../socket';
-import { RTC_CONFIG } from '../webrtc';
+import { getRtcConfig } from '../webrtc';
 import { SimpleMarkdown } from '../components/SimpleMarkdown';
 import { isTtsSupported, LiveSpeechQueue } from '../tts';
 import {
@@ -433,8 +433,9 @@ export function ListenerPage() {
       from: string;
       offer: RTCSessionDescriptionInit;
     }) => {
+      const rtcConfig = await getRtcConfig();
       cleanupPeer();
-      const pc = new RTCPeerConnection(RTC_CONFIG);
+      const pc = new RTCPeerConnection(rtcConfig);
       peerRef.current = pc;
 
       pc.ontrack = (ev) => {

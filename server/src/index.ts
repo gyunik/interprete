@@ -147,16 +147,61 @@ function getLocalLanIps(): string[] {
   return ips;
 }
 
+function getConfiguredIceServers(): Array<{
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}> {
+  const servers: Array<{
+    urls: string | string[];
+    username?: string;
+    credential?: string;
+  }> = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
+
+  const rawUrls = (process.env.TURN_URLS || process.env.TURN_URL || '').trim();
+  if (rawUrls) {
+    const urls = rawUrls
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      const username = process.env.TURN_USERNAME?.trim();
+      const credential = process.env.TURN_CREDENTIAL?.trim();
+      servers.push({
+        urls: urls.length === 1 ? urls[0] : urls,
+        ...(username ? { username } : {}),
+        ...(credential ? { credential } : {}),
+      });
+    }
+  }
+  return servers;
+}
+
 app.get('/api/health', (_req, res) => {
   const lanIps = getLocalLanIps();
+  const turnConfigured = Boolean(
+    (process.env.TURN_URLS || process.env.TURN_URL || '').trim()
+  );
   res.json({
     ok: true,
     geminiConfigured: isGeminiConfigured(),
     r2Configured: isR2Configured(),
+    turnConfigured,
     requiresOrganizerCode: Boolean(ORGANIZER_ACCESS_CODE),
     languages: SUPPORTED_LANGUAGES,
     lanIps,
     lanOrigins: lanIps.map((ip) => `http://${ip}:5173`),
+  });
+});
+
+app.get('/api/ice-servers', (_req, res) => {
+  const iceServers = getConfiguredIceServers();
+  res.json({
+    iceServers,
+    turnConfigured: iceServers.length > 2,
   });
 });
 
