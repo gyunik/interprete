@@ -208,9 +208,12 @@ export function SpeakerPage() {
   }, [broadcastCamera]);
 
   useEffect(() => {
-    setLoading(true);
-    setAuthError('');
+    let cancelled = false;
     async function load() {
+      await Promise.resolve();
+      if (cancelled) return;
+      setLoading(true);
+      setAuthError('');
       try {
         const headers = speakerToken
           ? { 'x-speaker-token': speakerToken }
@@ -280,10 +283,13 @@ export function SpeakerPage() {
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Error cargando sala');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     load();
+    return () => {
+      cancelled = true;
+    };
   }, [normalizedId, speakerToken]);
 
   // Auto-open speaker's local camera preview silently when entering (if webcam exists)
@@ -844,6 +850,7 @@ export function SpeakerPage() {
   }
 
   useEffect(() => {
+    const peerConnections = peerConnectionsRef.current;
     return () => {
       shouldKeepListeningRef.current = false;
       recognitionRef.current?.stop();
@@ -855,8 +862,8 @@ export function SpeakerPage() {
       talkStreamRef.current = null;
       stopAudioMeter();
       clearTestAudio();
-      peerConnectionsRef.current.forEach((pc) => pc.close());
-      peerConnectionsRef.current.clear();
+      peerConnections.forEach((pc) => pc.close());
+      peerConnections.clear();
       videoStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);

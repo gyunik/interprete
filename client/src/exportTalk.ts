@@ -32,7 +32,8 @@ function escapeYamlString(raw: string): string {
 
 function sanitizeObsidianFileName(raw: string): string {
   return raw
-    .replace(/[\\/:*?"<>|#^\[\]]+/g, ' ')
+    .replace(/[\\/:*?"<>|#^\]]+/g, ' ')
+    .replace(/\[/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80);
