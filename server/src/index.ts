@@ -14,6 +14,7 @@ import {
   isGeminiConfigured,
   testGeminiKey,
   transcribeAndTranslateVoiceQuestion,
+  transcribeSpeakerAudioClip,
   translateHistoryBatch,
   translateSegmentBatch,
 } from './gemini.js';
@@ -558,6 +559,49 @@ app.get('/api/rooms/:id/questions/:qid/audio', async (req, res) => {
     res.status(500).json({ error: 'Error al recuperar el audio de la pregunta' });
   }
 });
+
+app.post(
+  '/api/rooms/:id/transcribe-chunk',
+  express.raw({ type: '*/*', limit: '5mb' }),
+  async (req, res) => {
+    const roomId = req.params.id.trim().toUpperCase();
+    const room = await roomStore.getRoomOrLoadFromR2(roomId);
+    if (!room) {
+      res.status(404).json({ error: 'Sala no encontrada' });
+      return;
+    }
+
+    if (!roomStore.isSpeakerAuthorized(roomId, extractSpeakerToken(req))) {
+      res.status(403).json({ error: 'No autorizado para transcribir en esta sala' });
+      return;
+    }
+
+    const audioBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (audioBuffer.length < 300) {
+      res.json({ text: '' });
+      return;
+    }
+
+    const mimeType =
+      (typeof req.headers['content-type'] === 'string' &&
+        req.headers['content-type'].split(';')[0].trim()) ||
+      'audio/webm';
+
+    try {
+      const text = await transcribeSpeakerAudioClip(
+        audioBuffer,
+        mimeType,
+        room.sourceLanguage,
+        room.glossary
+      );
+      res.json({ text });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Error transcribiendo audio del orador';
+      res.status(500).json({ error: message });
+    }
+  }
+);
 
 app.post(
   '/api/rooms/:id/audio-chunk',

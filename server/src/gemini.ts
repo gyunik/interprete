@@ -345,6 +345,57 @@ If there is only silence, background noise, or nothing intelligible, return empt
   return { originalText, translatedText };
 }
 
+export async function transcribeSpeakerAudioClip(
+  audioBuffer: Buffer,
+  mimeType: string,
+  sourceLang: string,
+  glossary?: string
+): Promise<string> {
+  const ai = getClient();
+  if (!ai) {
+    throw new Error(
+      'Falta configurar GEMINI_API_KEY en server/.env para transcribir audio.'
+    );
+  }
+
+  const langName = getLanguageName(sourceLang);
+  const cleanMime = mimeType.split(';')[0].trim() || 'audio/webm';
+  const glossaryNote = formatGlossaryBlock(glossary);
+
+  const response = await ai.models.generateContent({
+    model: MODEL,
+    contents: [
+      {
+        inlineData: {
+          mimeType: cleanMime,
+          data: audioBuffer.toString('base64'),
+        },
+      },
+      {
+        text: `Transcribe verbatim what the speaker says in this short talk audio clip (expected language: ${langName}, code: ${sourceLang}).${glossaryNote}
+Return JSON with "text" containing only the exact spoken words, properly punctuated.
+If there is only silence, breathing, applause, or unintelligible background noise, return an empty string "". Never invent or guess words.`,
+      },
+    ],
+    config: {
+      temperature: 0,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          text: { type: Type.STRING },
+        },
+        required: ['text'],
+      },
+    },
+  });
+
+  const raw = response.text?.trim();
+  if (!raw) return '';
+  const parsed = JSON.parse(raw) as { text?: string };
+  return (parsed.text || '').trim();
+}
+
 export async function testGeminiKey(): Promise<{ ok: boolean; error?: string }> {
   const ai = getClient();
   if (!ai) {

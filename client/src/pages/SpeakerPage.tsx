@@ -99,6 +99,9 @@ function formatOffset(ms: number): string {
   return `${min}:${sec}`;
 }
 
+const BACKEND_STT_CLIP_MS = 4000;
+const BACKEND_STT_SILENCE_THRESHOLD = 0.035;
+
 export function SpeakerPage() {
   const { roomId = '' } = useParams();
   const normalizedId = roomId.toUpperCase();
@@ -169,8 +172,20 @@ export function SpeakerPage() {
   const talkMimeTypeRef = useRef<string>('audio/webm');
   const chunkUploadQueueRef = useRef<Promise<void>>(Promise.resolve());
   const recorderStopPromiseRef = useRef<Promise<void> | null>(null);
+  const sttRecorderRef = useRef<MediaRecorder | null>(null);
+  const sttStreamRef = useRef<MediaStream | null>(null);
+  const sttCycleTimerRef = useRef<number | null>(null);
+  const sttQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const audioMeterActiveRef = useRef<boolean>(false);
+  const sttWindowPeakLevelRef = useRef<number>(0);
 
   const speechSupported = getSpeechRecognitionCtor() !== null;
+  const mediaRecorderSupported =
+    typeof MediaRecorder !== 'undefined' &&
+    Boolean(navigator.mediaDevices?.getUserMedia);
+  const [useBackendStt, setUseBackendStt] = useState<boolean>(
+    () => getSpeechRecognitionCtor() === null
+  );
   const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const listening = micState !== 'off';
 
@@ -472,6 +487,7 @@ export function SpeakerPage() {
       cancelAnimationFrame(animFrameRef.current);
       animFrameRef.current = null;
     }
+    audioMeterActiveRef.current = false;
     audioStreamRef.current?.getTracks().forEach((t) => t.stop());
     audioStreamRef.current = null;
     if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
@@ -493,6 +509,7 @@ export function SpeakerPage() {
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 64;
       source.connect(analyser);
+      audioMeterActiveRef.current = true;
 
       const data = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
@@ -500,7 +517,11 @@ export function SpeakerPage() {
         let sum = 0;
         for (let i = 0; i < data.length; i += 1) sum += data[i];
         const avg = sum / data.length;
-        setAudioLevel(Math.min(1, avg / 70));
+        const level = Math.min(1, avg / 70);
+        if (level > sttWindowPeakLevelRef.current) {
+          sttWindowPeakLevelRef.current = level;
+        }
+        setAudioLevel(level);
         animFrameRef.current = requestAnimationFrame(tick);
       };
       tick();
@@ -825,6 +846,7 @@ export function SpeakerPage() {
     return () => {
       shouldKeepListeningRef.current = false;
       recognitionRef.current?.stop();
+      stopBackendSttLoop();
       if (talkRecorderRef.current && talkRecorderRef.current.state !== 'inactive') {
         talkRecorderRef.current.stop();
       }
@@ -847,28 +869,176 @@ export function SpeakerPage() {
     });
   }
 
-  async function startListening() {
-    if (!room) return;
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
+  function stopBackendSttLoop() {
+    if (sttCycleTimerRef.current !== null) {
+      window.clearTimeout(sttCycleTimerRef.current);
+      sttCycleTimerRef.current = null;
+    }
+    if (sttRecorderRef.current && sttRecorderRef.current.state !== 'inactive') {
+      try {
+        sttRecorderRef.current.stop();
+      } catch {
+        // Ignore stop errors if stream already ended
+      }
+    }
+    sttRecorderRef.current = null;
+    sttStreamRef.current?.getTracks().forEach((t) => t.stop());
+    sttStreamRef.current = null;
+  }
+
+  function enqueueBackendTranscription(blob: Blob, mimeType: string) {
+    if (blob.size < 400) return;
+    sttQueueRef.current = sttQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const res = await fetch(`/api/rooms/${normalizedId}/transcribe-chunk`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': mimeType,
+              ...(speakerToken ? { 'X-Speaker-Token': speakerToken } : {}),
+            },
+            body: blob,
+          });
+          const data = (await res.json().catch(() => null)) as
+            | { text?: string; error?: string }
+            | null;
+          if (!res.ok) {
+            if (data?.error) setSpeechError(data.error);
+            return;
+          }
+          const text = data?.text?.trim();
+          if (!text) return;
+
+          if (roomStatusRef.current === 'live') {
+            emitFinalSegment(text);
+          } else if (roomStatusRef.current === 'waiting') {
+            setLocalPreviewLines((prev) => [...prev.slice(-15), text]);
+          }
+        } catch {
+          setSpeechError('Error de red al transcribir audio en el servidor.');
+        }
+      });
+  }
+
+  async function startBackendSttLoop() {
+    if (
+      typeof MediaRecorder === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      shouldKeepListeningRef.current = false;
+      setMicState('off');
       setSpeechError(
-        'Tu navegador no soporta reconocimiento de voz Web Speech API. Usá Chrome o Edge, o escribí abajo manualmente.'
+        'Tu navegador no permite capturar audio con MediaRecorder. Escribí abajo manualmente.'
       );
       return;
     }
+
+    try {
+      const sourceTrack = audioStreamRef.current?.getAudioTracks()[0];
+      const stream = sourceTrack
+        ? new MediaStream([sourceTrack.clone()])
+        : await navigator.mediaDevices.getUserMedia({ audio: true });
+
+      if (!shouldKeepListeningRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      sttStreamRef.current = stream;
+      const preferredMime = pickSupportedAudioMimeType();
+
+      const recordNextClip = () => {
+        if (!shouldKeepListeningRef.current || !sttStreamRef.current) {
+          stopBackendSttLoop();
+          setMicState('off');
+          return;
+        }
+
+        sttWindowPeakLevelRef.current = 0;
+        const chunks: BlobPart[] = [];
+        const recorder = new MediaRecorder(
+          sttStreamRef.current,
+          preferredMime
+            ? { mimeType: preferredMime, audioBitsPerSecond: 32000 }
+            : { audioBitsPerSecond: 32000 }
+        );
+        const resolvedMime = (recorder.mimeType || preferredMime || 'audio/webm')
+          .split(';')[0]
+          .trim();
+        sttRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data.size > 0) chunks.push(ev.data);
+        };
+
+        recorder.onstop = () => {
+          const peakLevel = sttWindowPeakLevelRef.current;
+          const blob = new Blob(chunks, { type: resolvedMime });
+          const hasVoiceActivity =
+            !audioMeterActiveRef.current ||
+            peakLevel >= BACKEND_STT_SILENCE_THRESHOLD;
+
+          if (hasVoiceActivity) {
+            enqueueBackendTranscription(blob, resolvedMime);
+          }
+
+          if (shouldKeepListeningRef.current) {
+            recordNextClip();
+          }
+        };
+
+        recorder.start();
+        sttCycleTimerRef.current = window.setTimeout(() => {
+          sttCycleTimerRef.current = null;
+          if (recorder.state !== 'inactive') {
+            recorder.stop();
+          }
+        }, BACKEND_STT_CLIP_MS);
+      };
+
+      setMicState('ready');
+      recordNextClip();
+    } catch (err) {
+      shouldKeepListeningRef.current = false;
+      stopBackendSttLoop();
+      stopAudioMeter();
+      setMicState('off');
+      setSpeechError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo acceder al micrófono para STT en servidor.'
+      );
+    }
+  }
+
+  async function startListening() {
+    if (!room) return;
+    if (!useBackendStt && !getSpeechRecognitionCtor()) {
+      setUseBackendStt(true);
+    }
+    const runBackendStt = useBackendStt || !getSpeechRecognitionCtor();
 
     setSpeechError('');
     setMicState('initializing');
     shouldKeepListeningRef.current = true;
 
-    // On mobile, skip getUserMedia audio meter so SpeechRecognition keeps exclusive mic access
-    if (!isMobileDevice) {
+    // On mobile, skip getUserMedia audio meter when Web Speech API is used so it keeps exclusive mic access
+    if (!isMobileDevice || runBackendStt) {
       await startAudioMeter();
       if (!shouldKeepListeningRef.current) return;
-      if (roomStatusRef.current === 'live') {
+      if (roomStatusRef.current === 'live' && !isMobileDevice) {
         void startTalkRecording();
       }
     }
+
+    if (runBackendStt) {
+      await startBackendSttLoop();
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
 
     const recognition = new Ctor();
     recognition.continuous = true;
@@ -965,6 +1135,7 @@ export function SpeakerPage() {
   function stopListening() {
     shouldKeepListeningRef.current = false;
     recognitionRef.current?.stop();
+    stopBackendSttLoop();
     if (roomStatusRef.current === 'live') {
       pauseTalkRecording();
     }
@@ -973,6 +1144,15 @@ export function SpeakerPage() {
     setInterimText('');
     setLocalPreviewInterim('');
     getSocket().emit('speaker-interim', { roomId: normalizedId, text: '' });
+  }
+
+  function handleToggleBackendStt() {
+    if (!speechSupported && useBackendStt) return;
+    if (listening) {
+      stopListening();
+    }
+    setSpeechError('');
+    setUseBackendStt((prev) => !prev);
   }
 
   function handleStartTalk() {
@@ -1318,7 +1498,7 @@ export function SpeakerPage() {
         <div className="speaker-main-grid">
           {/* Left/Center: Camera/Audio Stage + Live Transcription */}
           <div className="speaker-left-col">
-            {(room.status !== 'ended' || speechError || cameraError || !speechSupported) && (
+            {(room.status !== 'ended' || speechError || cameraError) && (
               <section
                 className={`speaker-stage-card ${room.status === 'ended' ? 'is-ended' : ''}`}
               >
@@ -1451,15 +1631,48 @@ export function SpeakerPage() {
                           <span className="switch-thumb" />
                         </span>
                       </label>
+
+                      {mediaRecorderSupported && speechSupported && (
+                        <label
+                          className="switch-label"
+                          title="Usa transcripción de audio en servidor (clips de 4s) como alternativa al micrófono nativo del navegador"
+                        >
+                          <span>STT servidor (compatibilidad)</span>
+                          <input
+                            type="checkbox"
+                            checked={useBackendStt}
+                            onChange={handleToggleBackendStt}
+                            style={{ display: 'none' }}
+                          />
+                          <span className={`switch-track ${useBackendStt ? 'on' : ''}`}>
+                            <span className="switch-thumb" />
+                          </span>
+                        </label>
+                      )}
                     </div>
                   </div>
                 )}
 
-                {(speechError || cameraError || !speechSupported) && (
-                  <div className="speaker-stage-error">
+                {(speechError || cameraError || (room.status !== 'ended' && (!speechSupported || useBackendStt))) && (
+                  <div
+                    className="speaker-stage-error"
+                    style={
+                      !speechError && !cameraError && (useBackendStt || !speechSupported)
+                        ? {
+                            background: 'rgba(99, 102, 241, 0.1)',
+                            borderColor: 'rgba(99, 102, 241, 0.25)',
+                            color: 'var(--text-primary)',
+                          }
+                        : undefined
+                    }
+                  >
                     {speechError ||
                       cameraError ||
-                      'Usá Chrome o Edge para reconocimiento de voz nativo, o escribí abajo manualmente al iniciar la transmisión.'}
+                      (!speechSupported && !mediaRecorderSupported
+                        ? 'Tu navegador no soporta reconocimiento de voz ni MediaRecorder. Usá Chrome/Edge o escribí abajo manualmente.'
+                        : !speechSupported
+                          ? 'Navegador sin Web Speech API: modo compatibilidad activo (transcripción por servidor en clips de 4 s).'
+                          : 'Modo compatibilidad activo: transcripción por servidor (clips de 4 s vía Gemini).')}
                   </div>
                 )}
               </section>
